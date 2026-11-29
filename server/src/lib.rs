@@ -1,7 +1,9 @@
 pub mod aggregator;
 pub mod config;
+pub mod discord;
 pub mod icons;
+pub mod lsp;
 pub mod presence;
 pub mod protocol;
-pub mod lsp;
+pub mod publisher;
 pub mod util;
