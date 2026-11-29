@@ -15,10 +15,10 @@ pub struct InitInfo {
     pub config: Config,
     pub parent_pid: Option<u32>,
     pub hello: Message,
+    pub client: Client,
 }
 
 pub struct Backend {
-    #[allow(dead_code)]
     client: Client,
     tx: UnboundedSender<Message>,
     init_tx: Mutex<Option<oneshot::Sender<InitInfo>>>,
@@ -27,7 +27,11 @@ pub struct Backend {
 }
 
 impl Backend {
-    pub fn new(client: Client, tx: UnboundedSender<Message>, init_tx: oneshot::Sender<InitInfo>) -> Self {
+    pub fn new(
+        client: Client,
+        tx: UnboundedSender<Message>,
+        init_tx: oneshot::Sender<InitInfo>,
+    ) -> Self {
         Self {
             client,
             tx,
@@ -74,19 +78,24 @@ impl LanguageServer for Backend {
                 config,
                 parent_pid: params.process_id,
                 hello: hello.clone(),
+                client: self.client.clone(),
             });
         }
         let _ = self.tx.send(hello);
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
-                text_document_sync: Some(TextDocumentSyncCapability::Options(TextDocumentSyncOptions {
-                    open_close: Some(true),
-                    change: Some(TextDocumentSyncKind::INCREMENTAL),
-                    save: Some(TextDocumentSyncSaveOptions::Supported(true)),
-                    ..Default::default()
-                })),
+                text_document_sync: Some(TextDocumentSyncCapability::Options(
+                    TextDocumentSyncOptions {
+                        open_close: Some(true),
+                        change: Some(TextDocumentSyncKind::INCREMENTAL),
+                        save: Some(TextDocumentSyncSaveOptions::Supported(true)),
+                        ..Default::default()
+                    },
+                )),
                 document_highlight_provider: Some(OneOf::Left(true)),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
+                code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+                inlay_hint_provider: Some(OneOf::Left(true)),
                 ..Default::default()
             },
             server_info: Some(ServerInfo {
@@ -98,14 +107,19 @@ impl LanguageServer for Backend {
 
     async fn shutdown(&self) -> Result<()> {
         debug!(method = "shutdown", uri = "");
-        let _ = self.tx.send(Message::Bye { window_id: self.window_id() });
+        let _ = self.tx.send(Message::Bye {
+            window_id: self.window_id(),
+        });
         Ok(())
     }
 
     async fn did_open(&self, p: DidOpenTextDocumentParams) {
         let uri = p.text_document.uri;
         debug!(method = "did_open", uri = %uri);
-        self.languages.lock().unwrap().insert(uri.clone(), p.text_document.language_id);
+        self.languages
+            .lock()
+            .unwrap()
+            .insert(uri.clone(), p.text_document.language_id);
         self.activity(&uri);
     }
 
@@ -133,7 +147,10 @@ impl LanguageServer for Backend {
         });
     }
 
-    async fn document_highlight(&self, p: DocumentHighlightParams) -> Result<Option<Vec<DocumentHighlight>>> {
+    async fn document_highlight(
+        &self,
+        p: DocumentHighlightParams,
+    ) -> Result<Option<Vec<DocumentHighlight>>> {
         let uri = p.text_document_position_params.text_document.uri;
         debug!(method = "document_highlight", uri = %uri);
         self.activity(&uri);
@@ -143,6 +160,20 @@ impl LanguageServer for Backend {
     async fn hover(&self, p: HoverParams) -> Result<Option<Hover>> {
         let uri = p.text_document_position_params.text_document.uri;
         debug!(method = "hover", uri = %uri);
+        self.activity(&uri);
+        Ok(None)
+    }
+
+    async fn code_action(&self, p: CodeActionParams) -> Result<Option<CodeActionResponse>> {
+        let uri = p.text_document.uri;
+        debug!(method = "code_action", uri = %uri);
+        self.activity(&uri);
+        Ok(None)
+    }
+
+    async fn inlay_hint(&self, p: InlayHintParams) -> Result<Option<Vec<InlayHint>>> {
+        let uri = p.text_document.uri;
+        debug!(method = "inlay_hint", uri = %uri);
         self.activity(&uri);
         Ok(None)
     }
