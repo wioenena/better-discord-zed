@@ -1,8 +1,10 @@
 pub mod aggregator;
 pub mod config;
 pub mod discord;
+pub mod election;
 pub mod icons;
 pub mod lsp;
+pub mod node;
 pub mod presence;
 pub mod protocol;
 pub mod publisher;
