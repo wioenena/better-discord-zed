@@ -1,9 +1,13 @@
 //! Throttled, auto-reconnecting presence publisher (synchronous, clock injected).
 
 use crate::presence::Presence;
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
+use tracing::{debug, warn};
 
 const MIN_SEND_INTERVAL: Duration = Duration::from_secs(2);
+const WINDOW: Duration = Duration::from_secs(20);
+const MAX_SENDS_PER_WINDOW: usize = 5;
 const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
@@ -22,6 +26,10 @@ pub struct Publisher<S: PresenceSink> {
     last_send_at: Option<Instant>,
     next_retry_at: Option<Instant>,
     backoff: Duration,
+    /// Send attempts within the sliding window; survives reconnects.
+    sends: VecDeque<Instant>,
+    /// True after a failure until the next successful send (limits log noise).
+    failing: bool,
 }
 
 impl<S: PresenceSink> Publisher<S> {
@@ -33,6 +41,8 @@ impl<S: PresenceSink> Publisher<S> {
             last_send_at: None,
             next_retry_at: None,
             backoff: INITIAL_BACKOFF,
+            sends: VecDeque::new(),
+            failing: false,
         }
     }
 
@@ -49,16 +59,14 @@ impl<S: PresenceSink> Publisher<S> {
             match self.sink.connect() {
                 Ok(()) => {
                     self.connected = true;
-                    self.backoff = INITIAL_BACKOFF;
                     self.next_retry_at = None;
                     // A fresh connection starts clean: resend immediately.
                     self.last_sent = None;
                     self.last_send_at = None;
                 }
                 Err(e) => {
-                    eprintln!("better-discord: discord connect failed: {e}");
-                    self.next_retry_at = Some(now + self.backoff);
-                    self.backoff = (self.backoff * 2).min(MAX_BACKOFF);
+                    self.note_failure("connect", &e);
+                    self.schedule_retry(now);
                     return;
                 }
             }
@@ -79,19 +87,49 @@ impl<S: PresenceSink> Publisher<S> {
             return;
         }
 
+        while self
+            .sends
+            .front()
+            .is_some_and(|t| now.saturating_duration_since(*t) >= WINDOW)
+        {
+            self.sends.pop_front();
+        }
+        if self.sends.len() >= MAX_SENDS_PER_WINDOW {
+            return;
+        }
+
         let result = match &desired {
             Some(p) => self.sink.set(p),
             None => self.sink.clear(),
         };
         self.last_send_at = Some(now);
+        self.sends.push_back(now);
         match result {
-            Ok(()) => self.last_sent = Some(desired),
+            Ok(()) => {
+                self.last_sent = Some(desired);
+                self.failing = false;
+                self.backoff = INITIAL_BACKOFF;
+            }
             Err(e) => {
-                eprintln!("better-discord: discord send failed: {e}");
+                self.note_failure("send", &e);
                 self.connected = false;
                 self.sink.close();
-                self.next_retry_at = Some(now + self.backoff);
+                self.schedule_retry(now);
             }
+        }
+    }
+
+    fn schedule_retry(&mut self, now: Instant) {
+        self.next_retry_at = Some(now + self.backoff);
+        self.backoff = (self.backoff * 2).min(MAX_BACKOFF);
+    }
+
+    fn note_failure(&mut self, what: &str, e: &anyhow::Error) {
+        if self.failing {
+            debug!("discord {what} failed: {e}");
+        } else {
+            warn!("discord {what} failed: {e}");
+            self.failing = true;
         }
     }
 
@@ -114,6 +152,7 @@ mod tests {
     struct FakeSink {
         fail_connects: u32,
         fail_next_set: bool,
+        fail_all_sets: bool,
         log: Arc<Mutex<Vec<String>>>,
     }
 
@@ -133,7 +172,7 @@ mod tests {
             Ok(())
         }
         fn set(&mut self, p: &Presence) -> anyhow::Result<()> {
-            if self.fail_next_set {
+            if self.fail_all_sets || self.fail_next_set {
                 self.fail_next_set = false;
                 anyhow::bail!("broken pipe");
             }
@@ -279,5 +318,41 @@ mod tests {
         pb.tick(Some(p("a")), Instant::now());
         pb.shutdown();
         assert_eq!(sink.log(), ["connect", "set:a", "clear", "close"]);
+    }
+
+    #[test]
+    fn send_failures_back_off_exponentially() {
+        let sink = FakeSink {
+            fail_all_sets: true,
+            ..Default::default()
+        };
+        let mut pb = Publisher::new(sink.clone());
+        let n = |s: &FakeSink| s.log().iter().filter(|e| *e == "connect").count();
+        let mut t = Instant::now();
+        pb.tick(Some(p("a")), t);
+        assert_eq!(n(&sink), 1);
+        for (i, d) in [1u64, 2, 4, 8, 16].into_iter().enumerate() {
+            pb.tick(Some(p("a")), t + Duration::from_secs(d) - ms(1));
+            assert_eq!(n(&sink), i + 1, "retried too early for delay {d}");
+            t += Duration::from_secs(d);
+            pb.tick(Some(p("a")), t);
+            assert_eq!(n(&sink), i + 2, "no retry at delay {d}");
+        }
+    }
+
+    #[test]
+    fn at_most_5_sends_per_20s() {
+        let sink = FakeSink::default();
+        let mut pb = Publisher::new(sink.clone());
+        let t0 = Instant::now();
+        for i in 0..=30u64 {
+            pb.tick(Some(p(&format!("p{i}"))), t0 + Duration::from_secs(i));
+            if i == 19 {
+                let sets: Vec<_> = sink.log().into_iter().filter(|e| e.starts_with("set:")).collect();
+                assert_eq!(sets, ["set:p0", "set:p2", "set:p4", "set:p6", "set:p8"]);
+            }
+        }
+        let sets: Vec<_> = sink.log().into_iter().filter(|e| e.starts_with("set:")).collect();
+        assert_eq!(sets[5], "set:p20");
     }
 }

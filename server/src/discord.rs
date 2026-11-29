@@ -5,6 +5,20 @@ use crate::publisher::PresenceSink;
 use anyhow::{anyhow, Result};
 use discord_rich_presence::activity::{Activity, Assets, Timestamps};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
+use serde_json::{json, Value};
+
+/// Accepts only a READY dispatch; surfaces Discord's own message otherwise.
+fn check_handshake_reply(reply: &Value) -> Result<()> {
+    if reply.get("evt").and_then(Value::as_str) == Some("READY") {
+        return Ok(());
+    }
+    let msg = reply
+        .get("message")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| reply.to_string());
+    Err(anyhow!("discord handshake rejected: {msg}"))
+}
 
 pub struct DiscordSink {
     app_id: String,
@@ -29,7 +43,22 @@ impl DiscordSink {
 impl PresenceSink for DiscordSink {
     fn connect(&mut self) -> Result<()> {
         let mut c = DiscordIpcClient::new(&self.app_id);
-        c.connect().map_err(|e| anyhow!("discord connect: {e}"))?;
+        c.connect_ipc().map_err(|e| anyhow!("discord connect: {e}"))?;
+        let handshake = c
+            .send(json!({ "v": 1, "client_id": self.app_id }), 0)
+            .and_then(|()| c.recv());
+        match handshake {
+            Ok((_, reply)) => {
+                if let Err(e) = check_handshake_reply(&reply) {
+                    let _ = c.close();
+                    return Err(e);
+                }
+            }
+            Err(e) => {
+                let _ = c.close();
+                return Err(anyhow!("discord handshake: {e}"));
+            }
+        }
         self.client = Some(c);
         Ok(())
     }
@@ -72,5 +101,21 @@ impl PresenceSink for DiscordSink {
         if let Some(mut c) = self.client.take() {
             let _ = c.close();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ready_is_accepted() {
+        assert!(check_handshake_reply(&json!({"cmd":"DISPATCH","evt":"READY"})).is_ok());
+    }
+
+    #[test]
+    fn error_frame_includes_discord_message() {
+        let e = check_handshake_reply(&json!({"code":4000,"message":"Invalid Client ID"})).unwrap_err();
+        assert!(e.to_string().contains("Invalid Client ID"), "{e}");
     }
 }

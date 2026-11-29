@@ -9,7 +9,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
-use tower_lsp::lsp_types::MessageType;
 use tower_lsp::{LspService, Server};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -23,19 +22,14 @@ async fn start_node(
 ) {
     let Ok(init) = init_rx.await else { return };
     info!(window_id = %init.window_id, parent_pid = ?init.parent_pid, "initialized");
-    let Some(app_id) = init.config.application_id.clone() else {
-        init.client
-            .log_message(
-                MessageType::ERROR,
-                "better-discord: set lsp.better-discord.initialization_options.application_id",
-            )
-            .await;
-        // Dropping `rx` here keeps the LSP channel from growing without bound.
-        return;
-    };
     if let Some(pid) = init.parent_pid {
         spawn_parent_watchdog(pid, token.clone());
     }
+    let Some(app_id) = init.config.application_id.clone() else {
+        // The error is reported to the editor from `LanguageServer::initialized`.
+        // Dropping `rx` here keeps the LSP channel from growing without bound.
+        return;
+    };
     let factory: SinkFactory = Arc::new(move |_cfg: &Config| Box::new(DiscordSink::new(app_id.clone())));
     run_node(socket_name(), init.config, rx, factory, token).await;
 }

@@ -194,3 +194,37 @@ async fn second_elect_on_same_name_is_follower() {
     let second = elect(&sock).await.unwrap();
     assert!(matches!(second, Role::Follower(_)));
 }
+
+#[tokio::test]
+async fn oversized_line_drops_connection() {
+    let sock = unique_socket();
+    let a = spawn_node(&sock);
+    a.tx.send(hello("a")).unwrap();
+    wait_until("a leads", T5, || a.sinks_created.load(Ordering::SeqCst) == 1).await;
+
+    let name = better_discord_server::election::to_name(&sock).unwrap();
+    let mut raw = Stream::connect(name).await.unwrap();
+    raw.write_all(encode(&hello("raw")).as_bytes()).await.unwrap();
+    raw.write_all(encode(&activity("raw", "raw.rs")).as_bytes()).await.unwrap();
+    raw.flush().await.unwrap();
+    wait_until("Editing raw.rs", T5, || has(&a.rec, "Editing raw.rs")).await;
+
+    // 70 KiB with no newline: the leader must drop this connection.
+    let _ = raw.write_all(&vec![b'a'; 70 * 1024]).await;
+    let _ = raw.flush().await;
+    // The leader closes the socket, which the client observes as EOF/error.
+    let mut buf = [0u8; 16];
+    let closed = tokio::time::timeout(T5, tokio::io::AsyncReadExt::read(&mut raw, &mut buf))
+        .await
+        .expect("leader should drop the oversized connection");
+    assert!(matches!(closed, Ok(0) | Err(_)));
+    // The leader keeps serving other peers.
+    let name = better_discord_server::election::to_name(&sock).unwrap();
+    let mut raw2 = Stream::connect(name).await.unwrap();
+    raw2.write_all(encode(&hello("raw2")).as_bytes()).await.unwrap();
+    raw2.write_all(encode(&activity("raw2", "raw2.rs")).as_bytes()).await.unwrap();
+    raw2.flush().await.unwrap();
+    wait_until("Editing raw2.rs", T5, || has(&a.rec, "Editing raw2.rs")).await;
+    a.token.cancel();
+    tokio::time::timeout(Duration::from_secs(2), a.handle).await.expect("returns promptly").unwrap();
+}

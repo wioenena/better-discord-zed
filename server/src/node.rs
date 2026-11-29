@@ -37,6 +37,8 @@ impl PresenceSink for Box<dyn PresenceSink> {
 }
 
 const PUBLISH_TICK: Duration = Duration::from_millis(250);
+/// Longest accepted peer line; longer ones drop the connection.
+const MAX_LINE_BYTES: u64 = 64 * 1024;
 const RENDER_TICK: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
@@ -207,9 +209,14 @@ async fn serve_connection(stream: Stream, tx: UnboundedSender<Message>) {
     let mut line = Vec::new();
     loop {
         line.clear();
-        match reader.read_until(b'\n', &mut line).await {
+        // `take` bounds the buffer: a line may be at most MAX_LINE_BYTES long.
+        match (&mut reader).take(MAX_LINE_BYTES + 1).read_until(b'\n', &mut line).await {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
+        }
+        if line.last() != Some(&b'\n') && line.len() as u64 > MAX_LINE_BYTES {
+            warn!("peer line exceeds {MAX_LINE_BYTES} bytes; dropping connection");
+            break;
         }
         let text = String::from_utf8_lossy(&line);
         match decode(&text) {

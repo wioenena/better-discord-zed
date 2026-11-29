@@ -2,13 +2,17 @@ use crate::config::Config;
 use crate::protocol::{Message, PROTOCOL_VERSION};
 use crate::util::{file_name_from_uri, now_unix_ms, workspace_from_init};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 use tower_lsp::{Client, LanguageServer};
-use tracing::debug;
+use tracing::{debug, error};
+
+pub const MISSING_APP_ID_MSG: &str =
+    "better-discord: set lsp.better-discord.initialization_options.application_id";
 
 pub struct InitInfo {
     pub window_id: String,
@@ -24,6 +28,7 @@ pub struct Backend {
     init_tx: Mutex<Option<oneshot::Sender<InitInfo>>>,
     window_id: OnceLock<String>,
     languages: Mutex<HashMap<Url, String>>,
+    missing_app_id: AtomicBool,
 }
 
 impl Backend {
@@ -38,6 +43,7 @@ impl Backend {
             init_tx: Mutex::new(Some(init_tx)),
             window_id: OnceLock::new(),
             languages: Mutex::new(HashMap::new()),
+            missing_app_id: AtomicBool::new(false),
         }
     }
 
@@ -63,6 +69,8 @@ impl LanguageServer for Backend {
         let window_id = uuid::Uuid::new_v4().to_string();
         let _ = self.window_id.set(window_id.clone());
         let config = Config::from_init_options(params.initialization_options.as_ref());
+        self.missing_app_id
+            .store(config.application_id.is_none(), Ordering::SeqCst);
         let (workspace_name, workspace_path) = workspace_from_init(&params);
         let hello = Message::Hello {
             protocol: PROTOCOL_VERSION,
@@ -103,6 +111,16 @@ impl LanguageServer for Backend {
                 version: Some(env!("CARGO_PKG_VERSION").into()),
             }),
         })
+    }
+
+    async fn initialized(&self, _: InitializedParams) {
+        // tower-lsp drops notifications sent before this point, so report here.
+        if self.missing_app_id.load(Ordering::SeqCst) {
+            error!("{MISSING_APP_ID_MSG}");
+            self.client
+                .log_message(MessageType::ERROR, MISSING_APP_ID_MSG)
+                .await;
+        }
     }
 
     async fn shutdown(&self) -> Result<()> {
