@@ -10,5 +10,6 @@ pub mod presence;
 pub mod protocol;
 pub mod publisher;
 pub mod template;
+pub mod text;
 pub mod util;
 pub mod watchdog;
