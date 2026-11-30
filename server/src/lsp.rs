@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::protocol::{Message, PROTOCOL_VERSION};
-use crate::util::{file_name_from_uri, now_unix_ms, workspace_from_init};
+use crate::util::{file_name_from_uri, now_unix_ms, relative_path, workspace_from_init};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -22,6 +22,26 @@ pub struct InitInfo {
     pub client: Client,
 }
 
+/// Last known 0-based cursor position per document.
+#[derive(Default)]
+pub struct Cursor {
+    positions: HashMap<Url, (u32, u32)>,
+}
+
+impl Cursor {
+    pub fn update(&mut self, uri: &Url, pos: Position) {
+        self.positions.insert(uri.clone(), (pos.line, pos.character));
+    }
+
+    pub fn get(&self, uri: &Url) -> Option<(u32, u32)> {
+        self.positions.get(uri).copied()
+    }
+
+    pub fn clear(&mut self, uri: &Url) {
+        self.positions.remove(uri);
+    }
+}
+
 pub struct Backend {
     client: Client,
     tx: UnboundedSender<Message>,
@@ -29,6 +49,8 @@ pub struct Backend {
     window_id: OnceLock<String>,
     languages: Mutex<HashMap<Url, String>>,
     missing_app_id: AtomicBool,
+    workspace_path: OnceLock<String>,
+    cursor: Mutex<Cursor>,
 }
 
 impl Backend {
@@ -44,6 +66,8 @@ impl Backend {
             window_id: OnceLock::new(),
             languages: Mutex::new(HashMap::new()),
             missing_app_id: AtomicBool::new(false),
+            workspace_path: OnceLock::new(),
+            cursor: Mutex::new(Cursor::default()),
         }
     }
 
@@ -51,16 +75,22 @@ impl Backend {
         self.window_id.get().cloned().unwrap_or_default()
     }
 
+    fn set_cursor(&self, uri: &Url, pos: Position) {
+        self.cursor.lock().unwrap().update(uri, pos);
+    }
+
     fn activity(&self, uri: &Url) {
         let language_id = self.languages.lock().unwrap().get(uri).cloned();
+        let pos = self.cursor.lock().unwrap().get(uri);
+        let ws = self.workspace_path.get().map(String::as_str).unwrap_or("");
         let _ = self.tx.send(Message::Activity {
             window_id: self.window_id(),
             file_name: file_name_from_uri(uri),
             language_id,
             at_unix_ms: now_unix_ms(),
-            file_path: None,
-            line: None,
-            column: None,
+            file_path: relative_path(uri, ws),
+            line: pos.map(|(l, _)| l + 1),
+            column: pos.map(|(_, c)| c + 1),
         });
     }
 }
@@ -75,6 +105,7 @@ impl LanguageServer for Backend {
         self.missing_app_id
             .store(config.application_id.is_none(), Ordering::SeqCst);
         let (workspace_name, workspace_path) = workspace_from_init(&params);
+        let _ = self.workspace_path.set(workspace_path.clone());
         let hello = Message::Hello {
             protocol: PROTOCOL_VERSION,
             window_id: window_id.clone(),
@@ -147,6 +178,9 @@ impl LanguageServer for Backend {
     async fn did_change(&self, p: DidChangeTextDocumentParams) {
         let uri = p.text_document.uri;
         debug!(method = "did_change", uri = %uri);
+        if let Some(r) = p.content_changes.iter().rev().find_map(|c| c.range) {
+            self.set_cursor(&uri, r.start);
+        }
         self.activity(&uri);
     }
 
@@ -160,6 +194,7 @@ impl LanguageServer for Backend {
         let uri = p.text_document.uri;
         debug!(method = "did_close", uri = %uri);
         self.languages.lock().unwrap().remove(&uri);
+        self.cursor.lock().unwrap().clear(&uri);
         let _ = self.tx.send(Message::Activity {
             window_id: self.window_id(),
             file_name: None,
@@ -177,6 +212,7 @@ impl LanguageServer for Backend {
     ) -> Result<Option<Vec<DocumentHighlight>>> {
         let uri = p.text_document_position_params.text_document.uri;
         debug!(method = "document_highlight", uri = %uri);
+        self.set_cursor(&uri, p.text_document_position_params.position);
         self.activity(&uri);
         Ok(None)
     }
@@ -184,6 +220,7 @@ impl LanguageServer for Backend {
     async fn hover(&self, p: HoverParams) -> Result<Option<Hover>> {
         let uri = p.text_document_position_params.text_document.uri;
         debug!(method = "hover", uri = %uri);
+        self.set_cursor(&uri, p.text_document_position_params.position);
         self.activity(&uri);
         Ok(None)
     }
@@ -191,6 +228,7 @@ impl LanguageServer for Backend {
     async fn code_action(&self, p: CodeActionParams) -> Result<Option<CodeActionResponse>> {
         let uri = p.text_document.uri;
         debug!(method = "code_action", uri = %uri);
+        self.set_cursor(&uri, p.range.start);
         self.activity(&uri);
         Ok(None)
     }
@@ -200,5 +238,39 @@ impl LanguageServer for Backend {
         debug!(method = "inlay_hint", uri = %uri);
         self.activity(&uri);
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn uri() -> Url {
+        Url::parse("file:///code/proj/a.rs").unwrap()
+    }
+
+    #[test]
+    fn cursor_is_one_based_on_send() {
+        let mut c = Cursor::default();
+        assert_eq!(c.get(&uri()), None);
+        c.update(&uri(), Position::new(4, 9));
+        let (l, col) = c.get(&uri()).unwrap();
+        assert_eq!((l + 1, col + 1), (5, 10));
+    }
+
+    #[test]
+    fn inlay_hint_does_not_move_cursor() {
+        // inlay_hint never calls update; helper keeps the last explicit position.
+        let mut c = Cursor::default();
+        c.update(&uri(), Position::new(1, 2));
+        assert_eq!(c.get(&uri()), Some((1, 2)));
+    }
+
+    #[test]
+    fn close_clears_cursor() {
+        let mut c = Cursor::default();
+        c.update(&uri(), Position::new(1, 2));
+        c.clear(&uri());
+        assert_eq!(c.get(&uri()), None);
     }
 }
