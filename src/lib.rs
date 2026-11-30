@@ -1,7 +1,7 @@
 use std::fs;
 use zed_extension_api::{
-    self as zed, settings::LspSettings, DownloadedFileType, GithubReleaseOptions,
-    LanguageServerId, LanguageServerInstallationStatus as Status, Result,
+    self as zed, settings::LspSettings, DownloadedFileType, GithubReleaseOptions, LanguageServerId,
+    LanguageServerInstallationStatus as Status, Result,
 };
 
 const SERVER_ID: &str = "better-discord";
@@ -82,7 +82,11 @@ impl BetterDiscord {
         if let Some(path) = worktree.which(SERVER_BINARY) {
             return Ok(path);
         }
-        if let Some(path) = self.cached_binary.as_ref().filter(|p| fs::metadata(p).is_ok()) {
+        if let Some(path) = self
+            .cached_binary
+            .as_ref()
+            .filter(|p| fs::metadata(p).is_ok())
+        {
             return Ok(path.clone());
         }
         let path = match Self::download(id) {
