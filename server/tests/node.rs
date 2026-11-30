@@ -73,6 +73,9 @@ fn activity(id: &str, file: &str) -> Message {
         file_name: Some(file.into()),
         language_id: Some("rust".into()),
         at_unix_ms: 0,
+        file_path: None,
+        line: None,
+        column: None,
     }
 }
 

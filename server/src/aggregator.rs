@@ -169,6 +169,9 @@ mod tests {
             file_name: file.map(Into::into),
             language_id: lang.map(Into::into),
             at_unix_ms: at,
+            file_path: None,
+            line: None,
+            column: None,
         }
     }
     fn s(x: &str) -> Option<String> {

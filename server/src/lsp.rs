@@ -58,6 +58,9 @@ impl Backend {
             file_name: file_name_from_uri(uri),
             language_id,
             at_unix_ms: now_unix_ms(),
+            file_path: None,
+            line: None,
+            column: None,
         });
     }
 }
@@ -162,6 +165,9 @@ impl LanguageServer for Backend {
             file_name: None,
             language_id: None,
             at_unix_ms: now_unix_ms(),
+            file_path: None,
+            line: None,
+            column: None,
         });
     }
 

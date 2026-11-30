@@ -17,6 +17,15 @@ pub enum Message {
         file_name: Option<String>,
         language_id: Option<String>,
         at_unix_ms: i64,
+        /// Path relative to the workspace root, `/`-separated.
+        #[serde(default)]
+        file_path: Option<String>,
+        /// 1-based cursor line.
+        #[serde(default)]
+        line: Option<u32>,
+        /// 1-based cursor column.
+        #[serde(default)]
+        column: Option<u32>,
     },
     Bye {
         window_id: String,
@@ -53,12 +62,18 @@ mod tests {
                 file_name: Some("main.rs".into()),
                 language_id: Some("rust".into()),
                 at_unix_ms: 5,
+                file_path: None,
+                line: None,
+                column: None,
             },
             Message::Activity {
                 window_id: "w1".into(),
                 file_name: None,
                 language_id: None,
                 at_unix_ms: 6,
+                file_path: None,
+                line: None,
+                column: None,
             },
             Message::Bye {
                 window_id: "w1".into(),
