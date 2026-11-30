@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: gh release create "$GITHUB_REF_NAME" --generate-notes --title "$GITHUB_REF_NAME"
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes --title "$GITHUB_REF_NAME"
 
   build:
     needs: create-release
@@ -35,6 +35,21 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - name: Ensure rustup
+        run: |
+          if ! command -v rustup >/dev/null; then
+            case "$RUNNER_OS" in
+              Windows)
+                curl -sSfLo rustup-init.exe "https://static.rust-lang.org/rustup/dist/${{ matrix.target }}/rustup-init.exe"
+                ./rustup-init.exe -y --profile minimal
+                echo "$USERPROFILE\\.cargo\\bin" >> "$GITHUB_PATH"
+                ;;
+              *)
+                curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+                echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+                ;;
+            esac
+          fi
       - run: rustup target add ${{ matrix.target }}
       - run: cargo build --release -p better-discord-server --target ${{ matrix.target }}
       - name: Package and upload
@@ -44,7 +59,7 @@ jobs:
         run: |
           out="target/${TARGET}/release"
           case "$ASSET" in
-            *.zip) (cd "$out" && 7z a -tzip "$GITHUB_WORKSPACE/$ASSET" better-discord-server.exe) ;;
+            *.zip) pwsh -NoProfile -Command "Compress-Archive -Path '$out/better-discord-server.exe' -DestinationPath '$ASSET'" ;;
             *) tar -czf "$ASSET" -C "$out" better-discord-server ;;
           esac
-          gh release upload "$GITHUB_REF_NAME" "$ASSET" --clobber
+          gh release upload "$GITHUB_REF_NAME" "$ASSET" --repo "$GITHUB_REPOSITORY" --clobber
