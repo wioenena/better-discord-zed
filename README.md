@@ -68,5 +68,5 @@ Language icons are loaded from `base_icons_url`, so no Discord art assets need t
 
 ## Credits
 
-Language icons and `languages.json` come from the vscord project (MIT). See `assets/LICENSE` and
-`assets/NOTICE.md`.
+Language icons and `languages.json` come from [vscord](https://github.com/leonardssh/vscord)
+(MIT), via xhyrom/zed-discord-presence. See `assets/LICENSE` and `assets/NOTICE.md`.
