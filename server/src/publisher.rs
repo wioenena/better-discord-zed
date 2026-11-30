@@ -196,7 +196,8 @@ mod tests {
             large_text: None,
             small_image: None,
             small_text: None,
-            start_unix_ms: 1,
+            start_unix_ms: Some(1),
+            buttons: vec![],
         }
     }
 

@@ -91,6 +91,7 @@ impl Backend {
             file_path: relative_path(uri, ws),
             line: pos.map(|(l, _)| l + 1),
             column: pos.map(|(_, c)| c + 1),
+            line_count: None,
         });
     }
 }
@@ -112,6 +113,7 @@ impl LanguageServer for Backend {
             workspace_name,
             workspace_path,
             session_start_unix_ms: started,
+            display_options: None,
         };
         debug!(method = "initialize", uri = "");
         if let Some(tx) = self.init_tx.lock().unwrap().take() {
@@ -203,6 +205,7 @@ impl LanguageServer for Backend {
             file_path: None,
             line: None,
             column: None,
+            line_count: None,
         });
     }
 

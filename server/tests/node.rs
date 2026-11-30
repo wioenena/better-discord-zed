@@ -64,6 +64,7 @@ fn hello(id: &str) -> Message {
         workspace_name: "proj".into(),
         workspace_path: "C:/proj".into(),
         session_start_unix_ms: 1_700_000_000_000,
+        display_options: None,
     }
 }
 
@@ -76,6 +77,7 @@ fn activity(id: &str, file: &str) -> Message {
         file_path: None,
         line: None,
         column: None,
+        line_count: None,
     }
 }
 

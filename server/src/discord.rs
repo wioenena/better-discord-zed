@@ -3,7 +3,7 @@
 use crate::presence::Presence;
 use crate::publisher::PresenceSink;
 use anyhow::{anyhow, Result};
-use discord_rich_presence::activity::{Activity, Assets, Timestamps};
+use discord_rich_presence::activity::{Activity, Assets, Button, Timestamps};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 use serde_json::{json, Value};
 
@@ -77,9 +77,19 @@ impl PresenceSink for DiscordSink {
         if let Some(v) = &p.small_text {
             assets = assets.small_text(v.as_str());
         }
-        let mut activity = Activity::new()
-            .assets(assets)
-            .timestamps(Timestamps::new().start(p.start_unix_ms));
+        let mut activity = Activity::new().assets(assets);
+        if let Some(start) = p.start_unix_ms {
+            activity = activity.timestamps(Timestamps::new().start(start));
+        }
+        if !p.buttons.is_empty() {
+            activity = activity.buttons(
+                p.buttons
+                    .iter()
+                    .take(2)
+                    .map(|b| Button::new(&b.label, &b.url))
+                    .collect(),
+            );
+        }
         if let Some(v) = &p.details {
             activity = activity.details(v.as_str());
         }

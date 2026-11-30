@@ -81,6 +81,8 @@ impl Aggregator {
             Message::Bye { window_id } => {
                 self.windows.remove(&window_id);
             }
+            // TODO(tpl-c): store git branch / repository url per window.
+            Message::Git { .. } => {}
         }
     }
 
@@ -144,7 +146,8 @@ impl Aggregator {
             large_text: large_text.and_then(clamp_field),
             small_image: Some(small_image),
             small_text: small_text.and_then(clamp_field),
-            start_unix_ms: w.session_start_unix_ms,
+            start_unix_ms: Some(w.session_start_unix_ms),
+            buttons: Vec::new(),
         })
     }
 }
@@ -192,6 +195,7 @@ mod tests {
             workspace_name: ws.into(),
             workspace_path: format!("/{ws}"),
             session_start_unix_ms: start,
+            display_options: None,
         }
     }
     fn act(id: &str, file: Option<&str>, lang: Option<&str>, at: i64) -> Message {
@@ -203,6 +207,7 @@ mod tests {
             file_path: None,
             line: None,
             column: None,
+            line_count: None,
         }
     }
     fn s(x: &str) -> Option<String> {
@@ -228,7 +233,8 @@ mod tests {
                 large_text: s("Rust"),
                 small_image: s("https://i/zed.png"),
                 small_text: s("Zed"),
-                start_unix_ms: 1000,
+                start_unix_ms: Some(1000),
+                buttons: vec![],
             })
         );
     }
@@ -243,7 +249,7 @@ mod tests {
         assert_eq!(p.details, s("Idle"));
         assert_eq!(p.small_image, s("https://i/idle.png"));
         assert_eq!(p.large_image, s("https://i/zed.png"));
-        assert_eq!(p.start_unix_ms, 1000);
+        assert_eq!(p.start_unix_ms, Some(1000));
     }
 
     fn two_windows() -> Aggregator {
@@ -260,7 +266,7 @@ mod tests {
         let a = two_windows();
         let p = a.render(350_000).unwrap();
         assert_eq!(p.details, s("Editing b.py"));
-        assert_eq!(p.start_unix_ms, 2);
+        assert_eq!(p.start_unix_ms, Some(2));
     }
 
     #[test]
@@ -355,6 +361,7 @@ mod tests {
             file_path: s(&format!("src/{file}")),
             line,
             column: col,
+            line_count: None,
         }
     }
     fn with_tpl(f: impl FnOnce(&mut crate::config::Templates)) -> Config {

@@ -53,6 +53,8 @@ impl Remembered {
             Message::Hello { .. } => self.hello = Some(msg.clone()),
             Message::Activity { .. } => self.activity = Some(msg.clone()),
             Message::Bye { .. } => *self = Remembered::default(),
+            // TODO(tpl-d): remember Git state for replay after re-election.
+            Message::Git { .. } => {}
         }
     }
 
@@ -234,6 +236,7 @@ async fn serve_connection(stream: Stream, tx: UnboundedSender<Message>) {
                     Message::Bye { window_id } => {
                         seen.remove(window_id);
                     }
+                    Message::Git { .. } => {}
                 }
                 if tx.send(msg).is_err() {
                     return;

@@ -11,6 +11,9 @@ pub enum Message {
         workspace_name: String,
         workspace_path: String,
         session_start_unix_ms: i64,
+        /// This window's raw `initialization_options` (display settings are per window).
+        #[serde(default)]
+        display_options: Option<serde_json::Value>,
     },
     Activity {
         window_id: String,
@@ -26,6 +29,15 @@ pub enum Message {
         /// 1-based cursor column.
         #[serde(default)]
         column: Option<u32>,
+        /// Number of lines in the document.
+        #[serde(default)]
+        line_count: Option<u32>,
+    },
+    /// Git state of a window's workspace; re-sent when it changes.
+    Git {
+        window_id: String,
+        branch: Option<String>,
+        repository_url: Option<String>,
     },
     Bye {
         window_id: String,
@@ -56,6 +68,7 @@ mod tests {
                 workspace_name: "proj".into(),
                 workspace_path: "C:/x/proj".into(),
                 session_start_unix_ms: 1_700_000_000_000,
+                display_options: None,
             },
             Message::Activity {
                 window_id: "w1".into(),
@@ -65,6 +78,7 @@ mod tests {
                 file_path: None,
                 line: None,
                 column: None,
+                line_count: None,
             },
             Message::Activity {
                 window_id: "w1".into(),
@@ -74,6 +88,7 @@ mod tests {
                 file_path: None,
                 line: None,
                 column: None,
+                line_count: None,
             },
             Message::Bye {
                 window_id: "w1".into(),
