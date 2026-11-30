@@ -6,6 +6,8 @@ pub struct Vars<'a> {
     pub workspace: Option<&'a str>,
     pub line_number: Option<u32>,
     pub column: Option<u32>,
+    pub git_branch: Option<&'a str>,
+    pub line_count: Option<u32>,
 }
 
 /// Ok(rendered), or Err(()) if a known placeholder's value is unavailable.
@@ -29,6 +31,8 @@ pub fn render(template: &str, vars: &Vars) -> Result<String, ()> {
             "workspace" => Some(vars.workspace.map(String::from)),
             "line_number" => Some(vars.line_number.map(|n| n.to_string())),
             "column" => Some(vars.column.map(|n| n.to_string())),
+            "git_branch" => Some(vars.git_branch.map(String::from)),
+            "line_count" => Some(vars.line_count.map(|n| n.to_string())),
             _ => None,
         };
         match value {
@@ -60,6 +64,8 @@ mod tests {
             workspace: Some("proj"),
             line_number: Some(42),
             column: Some(7),
+            git_branch: Some("main"),
+            line_count: Some(120),
         }
     }
 
@@ -111,5 +117,23 @@ mod tests {
             render("ğ {workspace} ş", &full()).as_deref(),
             Ok("ğ proj ş")
         );
+    }
+
+    #[test]
+    fn git_branch_and_line_count() {
+        assert_eq!(
+            render("{git_branch} {line_count}", &full()).as_deref(),
+            Ok("main 120")
+        );
+        let v = Vars {
+            git_branch: None,
+            ..full()
+        };
+        assert_eq!(render("{git_branch}", &v), Err(()));
+        let v = Vars {
+            line_count: None,
+            ..full()
+        };
+        assert_eq!(render("{line_count}", &v), Err(()));
     }
 }

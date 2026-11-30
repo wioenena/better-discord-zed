@@ -62,7 +62,7 @@ platform and attaches the archives to the GitHub release.
 }
 ```
 
-Only `application_id` is required. The leader's configuration wins when windows disagree.
+Only `application_id` is required. See "Global vs per-window settings" below for which keys the leader decides.
 Language icons are loaded from `base_icons_url`, so no Discord art assets need to be uploaded.
 
 ### Presence text templates
@@ -91,6 +91,8 @@ Optional keys inside `initialization_options`:
 | `{workspace}` | Workspace name |
 | `{line_number}` | Cursor line (1-based) |
 | `{column}` | Cursor column (1-based) |
+| `{git_branch}` | Current git branch (when the workspace is a git repository) |
+| `{line_count}` | Number of lines in the current document |
 
 Rules:
 
@@ -105,6 +107,44 @@ Rules:
 - The cursor position is learned from editor requests (edits, code actions, hover, highlights).
   Discord allows only 5 presence updates per 20 seconds, so the line number can lag a few
   seconds during fast movement.
+
+### Display, privacy, buttons and timer
+
+More optional keys inside `initialization_options`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `show_repository_button` | `false` | Adds a `View Repository` button linking to the git remote URL |
+| `buttons` | `[]` | Custom buttons: `[{ "label": "Site", "url": "https://..." }]`. Entries need a non-empty `label` (truncated to 32 chars) and an `http://` or `https://` `url`; invalid entries are skipped |
+| `timer` | `"workspace"` | `"workspace"` = time since the window opened, `"file"` = time since you switched to the current file, `"none"` = no timer |
+| `private` | `false` | Hide all details for this window |
+| `private_workspaces` | `[]` | Paths; any workspace inside one of them is private (case- and separator-insensitive, matched per path component) |
+
+- The repository button comes first, custom buttons fill the rest; Discord allows at most 2.
+- Buttons are only visible to other users, not in your own Discord client.
+- A private window shows only `In Zed` (`Idle` when idle) with the Zed icon: no file, workspace,
+  branch or buttons. The timer still follows `timer`.
+
+### Global vs per-window settings
+
+`application_id`, `idle_timeout_secs`, `idle_action` and `base_icons_url` are global: the
+leader window's values apply. Everything else (templates, `show_file_name`, `show_workspace`,
+`show_repository_button`, `buttons`, `timer`, `private`, `private_workspaces`) is per window,
+so you can override it per project in the project's `.zed/settings.json`:
+
+```jsonc
+{
+  "lsp": {
+    "better-discord": {
+      "initialization_options": {
+        "private": true,
+        "timer": "file",
+        "buttons": [{ "label": "Docs", "url": "https://example.com/docs" }]
+      }
+    }
+  }
+}
+```
 
 ## Troubleshooting
 
