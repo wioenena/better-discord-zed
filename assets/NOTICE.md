@@ -1,1 +1,1 @@
-Almost all icons are taken from [https://github.com/leonardssh/vscord/tree/main/assets/icons](https://github.com/leonardssh/vscord/tree/main/assets/icons) under [MIT LICENSE](./LICENSE)
+Almost all icons are taken from the vscord project's `assets/icons` directory under the [MIT LICENSE](./LICENSE).
