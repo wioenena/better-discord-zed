@@ -1,5 +1,6 @@
-use crate::config::{default_templates, Config, IdleAction};
+use crate::config::{default_templates, Config, DisplayConfig, IdleAction, Timer};
 use crate::icons::{icon_key, icon_url, language_display};
+use crate::presence::Button;
 use crate::protocol::Message;
 use crate::template::{render, Vars};
 use std::collections::HashMap;
@@ -11,6 +12,12 @@ const MAX_FIELD_CHARS: usize = 128;
 #[derive(Debug, Clone)]
 struct WindowState {
     workspace_name: String,
+    workspace_path: String,
+    display: Option<DisplayConfig>,
+    git_branch: Option<String>,
+    repository_url: Option<String>,
+    line_count: Option<u32>,
+    file_started_ms: Option<i64>,
     session_start_unix_ms: i64,
     file_name: Option<String>,
     file_path: Option<String>,
@@ -38,7 +45,9 @@ impl Aggregator {
             Message::Hello {
                 window_id,
                 workspace_name,
+                workspace_path,
                 session_start_unix_ms,
+                display_options,
                 ..
             } => {
                 let w = self
@@ -46,6 +55,12 @@ impl Aggregator {
                     .entry(window_id)
                     .or_insert_with(|| WindowState {
                         workspace_name: String::new(),
+                        workspace_path: String::new(),
+                        display: None,
+                        git_branch: None,
+                        repository_url: None,
+                        line_count: None,
+                        file_started_ms: None,
                         session_start_unix_ms,
                         file_name: None,
                         file_path: None,
@@ -55,6 +70,10 @@ impl Aggregator {
                         last_activity: now_ms,
                     });
                 w.workspace_name = workspace_name;
+                w.workspace_path = workspace_path;
+                w.display = display_options
+                    .as_ref()
+                    .map(|v| DisplayConfig::from_init_options(Some(v)));
                 w.session_start_unix_ms = session_start_unix_ms;
                 w.last_activity = now_ms;
             }
@@ -65,11 +84,16 @@ impl Aggregator {
                 file_path,
                 line,
                 column,
+                line_count,
                 ..
             } => {
                 if let Some(w) = self.windows.get_mut(&window_id) {
                     w.last_activity = now_ms;
                     if file_name.is_some() {
+                        if w.file_name != file_name {
+                            w.file_started_ms = Some(now_ms);
+                        }
+                        w.line_count = line_count;
                         w.file_name = file_name;
                         w.file_path = file_path;
                         w.language_id = language_id;
@@ -81,8 +105,16 @@ impl Aggregator {
             Message::Bye { window_id } => {
                 self.windows.remove(&window_id);
             }
-            // TODO(tpl-c): store git branch / repository url per window.
-            Message::Git { .. } => {}
+            Message::Git {
+                window_id,
+                branch,
+                repository_url,
+            } => {
+                if let Some(w) = self.windows.get_mut(&window_id) {
+                    w.git_branch = branch;
+                    w.repository_url = repository_url;
+                }
+            }
         }
     }
 
@@ -99,8 +131,10 @@ impl Aggregator {
         }
         let base = &self.config.base_icons_url;
         let zed = icon_url(base, "zed");
-        let tpl = &self.config.templates;
-        let show_file = self.config.show_file_name;
+        let display = w.display.as_ref().unwrap_or(&self.config.display);
+        let private = is_private(display, &w.workspace_path);
+        let tpl = &display.templates;
+        let show_file = display.show_file_name;
         let file = w.file_name.as_deref();
         let key = file.map(|f| icon_key(f, w.language_id.as_deref()));
         let language = file
@@ -110,17 +144,28 @@ impl Aggregator {
             file_name: file.filter(|_| show_file),
             file_path: w.file_path.as_deref().filter(|_| show_file),
             language: language.as_deref(),
-            workspace: self
-                .config
-                .show_workspace
-                .then_some(w.workspace_name.as_str()),
+            workspace: display.show_workspace.then_some(w.workspace_name.as_str()),
             line_number: w.line,
             column: w.column,
+            git_branch: w.git_branch.as_deref(),
+            line_count: w.line_count,
         };
         let defaults = default_templates();
 
         let (details, state, large_image, large_text, small_image, small_text);
-        if idle {
+        if private {
+            details = Some(if idle { "Idle" } else { "In Zed" }.to_string());
+            state = None;
+            large_image = zed.clone();
+            large_text = Some("Zed".to_string());
+            if idle {
+                small_image = icon_url(base, "idle");
+                small_text = Some("Idle".to_string());
+            } else {
+                small_image = zed;
+                small_text = Some("Zed".to_string());
+            }
+        } else if idle {
             details = field(&tpl.idle_details, &defaults.idle_details, &vars, None);
             state = field(&tpl.idle_state, &defaults.idle_state, &vars, None);
             large_image = zed;
@@ -139,6 +184,25 @@ impl Aggregator {
             small_text = field(&tpl.small_text, &defaults.small_text, &vars, None);
         }
 
+        let start_unix_ms = match display.timer {
+            Timer::Workspace => Some(w.session_start_unix_ms),
+            Timer::File => Some(w.file_started_ms.unwrap_or(w.session_start_unix_ms)),
+            Timer::None => None,
+        };
+        let mut buttons = Vec::new();
+        if !private {
+            if display.show_repository_button {
+                if let Some(url) = &w.repository_url {
+                    buttons.push(Button {
+                        label: "View Repository".into(),
+                        url: url.clone(),
+                    });
+                }
+            }
+            buttons.extend(display.buttons.iter().cloned());
+            buttons.truncate(2);
+        }
+
         Some(Presence {
             details: details.and_then(clamp_field),
             state: state.and_then(clamp_field),
@@ -146,10 +210,30 @@ impl Aggregator {
             large_text: large_text.and_then(clamp_field),
             small_image: Some(small_image),
             small_text: small_text.and_then(clamp_field),
-            start_unix_ms: Some(w.session_start_unix_ms),
-            buttons: Vec::new(),
+            start_unix_ms,
+            buttons,
         })
     }
+}
+
+/// Splits a path into lowercase, non-empty components (`/` and `\\` both separate).
+fn path_components(p: &str) -> Vec<String> {
+    p.split(['/', '\\'])
+        .filter(|c| !c.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// True if the window is marked private or its workspace lies inside a private path.
+fn is_private(display: &DisplayConfig, workspace_path: &str) -> bool {
+    if display.private {
+        return true;
+    }
+    let ws = path_components(workspace_path);
+    display.private_workspaces.iter().any(|entry| {
+        let e = path_components(entry);
+        !e.is_empty() && ws.starts_with(&e)
+    })
 }
 
 /// Renders one field: user template, then default template, then `fallback`.
@@ -181,6 +265,9 @@ fn clamp_field(s: String) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Timer;
+    use crate::presence::Button;
+    use serde_json::json;
 
     fn cfg() -> Config {
         Config {
@@ -341,8 +428,11 @@ mod tests {
     #[test]
     fn hide_options() {
         let mut a = Aggregator::new(Config {
-            show_file_name: false,
-            show_workspace: false,
+            display: DisplayConfig {
+                show_file_name: false,
+                show_workspace: false,
+                ..DisplayConfig::default()
+            },
             ..cfg()
         });
         a.apply(hello("a", "p", 1), 0);
@@ -366,7 +456,7 @@ mod tests {
     }
     fn with_tpl(f: impl FnOnce(&mut crate::config::Templates)) -> Config {
         let mut c = cfg();
-        f(&mut c.templates);
+        f(&mut c.display.templates);
         c
     }
     const POS_TPL: &str = "Working on {file_name}:{line_number}@{column}";
@@ -426,15 +516,234 @@ mod tests {
     #[test]
     fn show_file_name_false_hides_file_placeholders() {
         let mut a = Aggregator::new(Config {
-            show_file_name: false,
-            templates: crate::config::Templates {
-                details: "{file_name}".into(),
-                ..crate::config::default_templates()
+            display: DisplayConfig {
+                show_file_name: false,
+                templates: crate::config::Templates {
+                    details: "{file_name}".into(),
+                    ..crate::config::default_templates()
+                },
+                ..DisplayConfig::default()
             },
             ..cfg()
         });
         a.apply(hello("a", "p", 1), 0);
         a.apply(act("a", Some("x.rs"), Some("rust"), 0), 0);
         assert_eq!(a.render(1).unwrap().details, s("In Zed"));
+    }
+
+    fn cfg_display(f: impl FnOnce(&mut DisplayConfig)) -> Config {
+        let mut c = cfg();
+        f(&mut c.display);
+        c
+    }
+    fn hello_at(
+        id: &str,
+        ws: &str,
+        path: &str,
+        start: i64,
+        opts: Option<serde_json::Value>,
+    ) -> Message {
+        Message::Hello {
+            protocol: 1,
+            window_id: id.into(),
+            workspace_name: ws.into(),
+            workspace_path: path.into(),
+            session_start_unix_ms: start,
+            display_options: opts,
+        }
+    }
+    fn git(id: &str, branch: Option<&str>, url: Option<&str>) -> Message {
+        Message::Git {
+            window_id: id.into(),
+            branch: branch.map(Into::into),
+            repository_url: url.map(Into::into),
+        }
+    }
+    fn act_lc(id: &str, file: Option<&str>, lc: Option<u32>, at: i64) -> Message {
+        Message::Activity {
+            window_id: id.into(),
+            file_name: file.map(Into::into),
+            language_id: s("rust"),
+            at_unix_ms: at,
+            file_path: None,
+            line: None,
+            column: None,
+            line_count: lc,
+        }
+    }
+    fn btn(l: &str, u: &str) -> Button {
+        Button {
+            label: l.into(),
+            url: u.into(),
+        }
+    }
+
+    #[test]
+    fn per_window_display_options_used() {
+        let mut a = Aggregator::new(cfg());
+        a.apply(hello("a", "pa", 1), 0);
+        a.apply(
+            hello_at(
+                "b",
+                "pb",
+                "/pb",
+                2,
+                Some(json!({"details":"B {file_name}"})),
+            ),
+            0,
+        );
+        a.apply(act("a", Some("a.rs"), Some("rust"), 10), 10);
+        a.apply(act("b", Some("b.rs"), Some("rust"), 20), 20);
+        assert_eq!(a.render(30).unwrap().details, s("B b.rs"));
+        a.apply(act("a", Some("a.rs"), Some("rust"), 40), 40);
+        assert_eq!(a.render(50).unwrap().details, s("Editing a.rs"));
+    }
+
+    #[test]
+    fn git_branch_placeholder() {
+        let mut a = Aggregator::new(with_tpl(|t| t.state = "on {git_branch}".into()));
+        a.apply(hello("a", "proj", 1), 0);
+        a.apply(act("a", Some("x.rs"), Some("rust"), 0), 0);
+        assert_eq!(a.render(1).unwrap().state, s("Workspace: proj"));
+        a.apply(git("a", Some("main"), None), 1);
+        assert_eq!(a.render(2).unwrap().state, s("on main"));
+        a.apply(git("zz", Some("x"), None), 1);
+        assert_eq!(a.window_count(), 1);
+    }
+
+    const URL: &str = "https://github.com/o/r";
+
+    #[test]
+    fn repo_button_only_when_enabled() {
+        let mut a = Aggregator::new(cfg());
+        a.apply(hello("a", "p", 1), 0);
+        a.apply(git("a", None, Some(URL)), 0);
+        assert!(a.render(1).unwrap().buttons.is_empty());
+        let mut a = Aggregator::new(cfg_display(|d| d.show_repository_button = true));
+        a.apply(hello("a", "p", 1), 0);
+        assert!(a.render(1).unwrap().buttons.is_empty());
+        a.apply(git("a", None, Some(URL)), 0);
+        assert_eq!(
+            a.render(1).unwrap().buttons,
+            vec![btn("View Repository", URL)]
+        );
+    }
+
+    #[test]
+    fn repo_button_first_then_custom_max_two() {
+        let mut a = Aggregator::new(cfg_display(|d| {
+            d.show_repository_button = true;
+            d.buttons = vec![btn("A", "https://a.io"), btn("B", "https://b.io")];
+        }));
+        a.apply(hello("a", "p", 1), 0);
+        a.apply(git("a", None, Some(URL)), 0);
+        assert_eq!(
+            a.render(1).unwrap().buttons,
+            vec![btn("View Repository", URL), btn("A", "https://a.io")]
+        );
+    }
+
+    #[test]
+    fn custom_buttons_without_repo() {
+        let mut a = Aggregator::new(cfg_display(|d| {
+            d.buttons = vec![
+                btn("A", "https://a.io"),
+                btn("B", "https://b.io"),
+                btn("C", "https://c.io"),
+            ];
+        }));
+        a.apply(hello("a", "p", 1), 0);
+        assert_eq!(
+            a.render(1).unwrap().buttons,
+            vec![btn("A", "https://a.io"), btn("B", "https://b.io")]
+        );
+    }
+
+    #[test]
+    fn private_flag_hides_everything() {
+        let mut a = Aggregator::new(cfg_display(|d| {
+            d.private = true;
+            d.show_repository_button = true;
+            d.buttons = vec![btn("A", "https://a.io")];
+        }));
+        a.apply(hello("a", "secret", 1000), 0);
+        a.apply(git("a", Some("main"), Some(URL)), 0);
+        a.apply(act("a", Some("x.rs"), Some("rust"), 0), 0);
+        assert_eq!(
+            a.render(1),
+            Some(Presence {
+                details: s("In Zed"),
+                state: None,
+                large_image: s("https://i/zed.png"),
+                large_text: s("Zed"),
+                small_image: s("https://i/zed.png"),
+                small_text: s("Zed"),
+                start_unix_ms: Some(1000),
+                buttons: vec![],
+            })
+        );
+    }
+
+    #[test]
+    fn private_workspaces_prefix_match() {
+        let c = cfg_display(|d| d.private_workspaces = vec!["C:\\Work".into()]);
+        let mut a = Aggregator::new(c.clone());
+        a.apply(hello_at("a", "proj", "c:/work/proj", 1, None), 0);
+        assert_eq!(a.render(1).unwrap().details, s("In Zed"));
+        let mut a = Aggregator::new(c.clone());
+        a.apply(hello_at("a", "Work", "C:\\WORK", 1, None), 0);
+        assert_eq!(a.render(1).unwrap().state, None);
+        let mut a = Aggregator::new(c);
+        a.apply(hello_at("a", "Workspace2", "C:/Workspace2", 1, None), 0);
+        a.apply(act("a", Some("x.rs"), Some("rust"), 0), 0);
+        assert_eq!(a.render(1).unwrap().details, s("Editing x.rs"));
+    }
+
+    #[test]
+    fn private_idle() {
+        let mut a = Aggregator::new(cfg_display(|d| d.private = true));
+        a.apply(hello("a", "p", 1), 0);
+        a.apply(act("a", Some("x.rs"), Some("rust"), 0), 0);
+        let p = a.render(300_000).unwrap();
+        assert_eq!(p.details, s("Idle"));
+        assert_eq!(p.state, None);
+        assert_eq!(p.large_image, s("https://i/zed.png"));
+        assert_eq!(p.large_text, s("Zed"));
+        assert_eq!(p.small_image, s("https://i/idle.png"));
+        assert_eq!(p.small_text, s("Idle"));
+    }
+
+    #[test]
+    fn timer_file_resets_on_file_change() {
+        let mut a = Aggregator::new(cfg_display(|d| d.timer = Timer::File));
+        a.apply(hello("a", "p", 1000), 0);
+        assert_eq!(a.render(1).unwrap().start_unix_ms, Some(1000));
+        a.apply(act("a", Some("x.rs"), Some("rust"), 5000), 5000);
+        assert_eq!(a.render(5001).unwrap().start_unix_ms, Some(5000));
+        a.apply(act("a", Some("x.rs"), Some("rust"), 6000), 6000);
+        assert_eq!(a.render(6001).unwrap().start_unix_ms, Some(5000));
+        a.apply(act("a", None, None, 7000), 7000);
+        assert_eq!(a.render(7001).unwrap().start_unix_ms, Some(5000));
+        a.apply(act("a", Some("y.rs"), Some("rust"), 8000), 8000);
+        assert_eq!(a.render(8001).unwrap().start_unix_ms, Some(8000));
+    }
+
+    #[test]
+    fn timer_none() {
+        let mut a = Aggregator::new(cfg_display(|d| d.timer = Timer::None));
+        a.apply(hello("a", "p", 1000), 0);
+        assert_eq!(a.render(1).unwrap().start_unix_ms, None);
+    }
+
+    #[test]
+    fn line_count_placeholder() {
+        let mut a = Aggregator::new(with_tpl(|t| t.details = "{line_count} lines".into()));
+        a.apply(hello("a", "p", 1), 0);
+        a.apply(act_lc("a", Some("x.rs"), Some(120), 0), 0);
+        assert_eq!(a.render(1).unwrap().details, s("120 lines"));
+        a.apply(act_lc("a", None, None, 1), 1);
+        assert_eq!(a.render(2).unwrap().details, s("120 lines"));
+        a.apply(act_lc("a", Some("y.rs"), None, 2), 2);
+        assert_eq!(a.render(3).unwrap().details, s("Editing y.rs"));
     }
 }
