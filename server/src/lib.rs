@@ -2,6 +2,7 @@ pub mod aggregator;
 pub mod config;
 pub mod discord;
 pub mod election;
+pub mod git;
 pub mod icons;
 pub mod lsp;
 pub mod node;
