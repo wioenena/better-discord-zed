@@ -25,3 +25,4 @@ interprocess = { version = "2", features = ["tokio"] }
 tokio-util = "0.7"
 rand = "0.9"
 sysinfo = { version = "0.40.4", default-features = false, features = ["system"] }
+ropey = "1"
