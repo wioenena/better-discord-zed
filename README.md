@@ -12,6 +12,14 @@ other window forwards its activity to the leader over a local socket. The presen
 you touched most recently in any window and only goes idle when *all* windows have been quiet.
 If the leader window closes, another window takes over within a few seconds.
 
+### What counts as activity
+
+Zed only talks to an extension through the language server protocol, so activity is whatever Zed
+sends to the server: opening, editing, saving and closing files, mouse hover/clicks (`hover`), and
+moving the cursor to another line with the keyboard (Zed requests `codeAction` for the new line).
+Switching between Zed windows sends nothing by itself; the next interaction in that window counts.
+After Discord restarts, the presence reappears on the next activity in Zed.
+
 ## Install
 
 1. Install the server binary (it must be on your `PATH`):
