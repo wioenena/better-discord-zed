@@ -6,6 +6,7 @@ use anyhow::{anyhow, Result};
 use discord_rich_presence::activity::{Activity, Assets, Button, Timestamps};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 use serde_json::{json, Value};
+use tracing::debug;
 
 /// Accepts only a READY dispatch; surfaces Discord's own message otherwise.
 fn check_handshake_reply(reply: &Value) -> Result<()> {
@@ -96,12 +97,30 @@ impl PresenceSink for DiscordSink {
         if let Some(v) = &p.state {
             activity = activity.state(v.as_str());
         }
+        let buttons: Vec<String> = p
+            .buttons
+            .iter()
+            .take(2)
+            .map(|b| format!("{} -> {}", b.label, b.url))
+            .collect();
+        debug!(
+            details = ?p.details,
+            state = ?p.state,
+            large_image = ?p.large_image,
+            large_text = ?p.large_text,
+            small_image = ?p.small_image,
+            small_text = ?p.small_text,
+            start_unix_ms = ?p.start_unix_ms,
+            buttons = ?buttons,
+            "discord set_activity"
+        );
         self.client()?
             .set_activity(activity)
             .map_err(|e| anyhow!("set_activity: {e}"))
     }
 
     fn clear(&mut self) -> Result<()> {
+        debug!("discord clear_activity");
         self.client()?
             .clear_activity()
             .map_err(|e| anyhow!("clear_activity: {e}"))
