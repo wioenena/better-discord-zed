@@ -152,6 +152,284 @@ with your user settings; to be safe, repeat `application_id` in the project file
 }
 ```
 
+## Examples
+
+Ready-to-paste snippets for your Zed `settings.json` (Zed accepts comments there). Replace
+`YOUR_APPLICATION_ID` with your Discord Application ID. Every snippet can also be merged into a
+project's `.zed/settings.json`; see example 9 for which keys are per window.
+
+### 1. Minimal setup
+
+```jsonc
+{
+  "lsp": {
+    "better-discord": {
+      "initialization_options": {
+        "application_id": "YOUR_APPLICATION_ID"
+      }
+    }
+  }
+}
+```
+
+Discord shows `Editing main.rs` with `Workspace: my-project` below it, the language icon and name,
+and a timer counting from when the window opened.
+
+### 2. Custom text templates (every placeholder)
+
+```jsonc
+{
+  "lsp": {
+    "better-discord": {
+      "initialization_options": {
+        "application_id": "YOUR_APPLICATION_ID",
+        "details": "{file_name} ({language}) - line {line_number}, col {column}",
+        "state": "{workspace} on {git_branch}: {file_path} ({line_count} lines)",
+        "large_text": "{language} in {workspace}",
+        "small_text": "Editing {file_name}"
+      }
+    }
+  }
+}
+```
+
+Discord shows e.g. `main.rs (Rust) - line 42, col 7` and
+`my-project on main: src/main.rs (120 lines)`. A field whose placeholder has no value yet falls
+back to its default template (see the rules above); fields are limited to 2..=128 characters.
+
+### 3. Idle behaviour
+
+```jsonc
+{
+  "lsp": {
+    "better-discord": {
+      "initialization_options": {
+        "application_id": "YOUR_APPLICATION_ID",
+        "idle_timeout_secs": 120,        // default 300
+        "idle_action": "show_idle",      // "show_idle" (default) or "clear"
+        "idle": {
+          "details": "Away from {file_name}",
+          "state": "Back soon ({workspace})"
+        }
+      }
+    }
+  }
+}
+```
+
+After 120 seconds without activity in any window, Discord shows the idle texts with the idle icon.
+With `"idle_action": "clear"` the presence is removed instead (the `idle` templates are then unused).
+
+### 4. Hiding parts of the presence
+
+```jsonc
+{
+  "lsp": {
+    "better-discord": {
+      "initialization_options": {
+        "application_id": "YOUR_APPLICATION_ID",
+        "show_file_name": false,   // {file_name} and {file_path} become unavailable
+        "show_workspace": false,   // {workspace} becomes unavailable
+        "state": "",               // an empty template hides the field
+        "small_text": ""
+      }
+    }
+  }
+}
+```
+
+With the default `details` template (`Editing {file_name}`) the hidden file name makes it fall
+back to `In Zed`; the empty `state` and `small_text` are not shown at all.
+
+### 5. Git branch and repository button
+
+```jsonc
+{
+  "lsp": {
+    "better-discord": {
+      "initialization_options": {
+        "application_id": "YOUR_APPLICATION_ID",
+        "state": "Branch: {git_branch}",
+        "show_repository_button": true
+      }
+    }
+  }
+}
+```
+
+Discord shows `Branch: main` and a `View Repository` button that opens the repository's git
+remote URL (only when a remote with an http(s) URL is found). Without a git repository, `state`
+falls back to its default template.
+
+### 6. Custom buttons
+
+```jsonc
+{
+  "lsp": {
+    "better-discord": {
+      "initialization_options": {
+        "application_id": "YOUR_APPLICATION_ID",
+        "show_repository_button": false,
+        "buttons": [
+          { "label": "Portfolio", "url": "https://example.com" },
+          { "label": "Blog", "url": "https://example.com/blog" }
+        ]
+      }
+    }
+  }
+}
+```
+
+Discord allows at most 2 buttons in total, including the repository button (which takes the first
+slot when enabled). Labels are at most 32 characters (longer ones are truncated) and URLs must be
+`http://` or `https://` with a host and at most 512 characters; invalid entries are skipped.
+Buttons are only visible to other users, not in your own Discord client.
+
+### 7. Timer modes
+
+```jsonc
+{
+  "lsp": {
+    "better-discord": {
+      "initialization_options": {
+        "application_id": "YOUR_APPLICATION_ID",
+        "timer": "file"   // "workspace" (default) | "file" | "none"
+      }
+    }
+  }
+}
+```
+
+`"workspace"` counts the time since the window opened, `"file"` restarts whenever you switch to a
+different file, and `"none"` shows no timer.
+
+### 8. Private projects
+
+Global, in your user `settings.json`: every workspace inside these folders is private.
+
+```jsonc
+{
+  "lsp": {
+    "better-discord": {
+      "initialization_options": {
+        "application_id": "YOUR_APPLICATION_ID",
+        "private_workspaces": [
+          "~/work",                     // "~" expands to your home directory
+          "C:/Users/me/clients",        // absolute paths only; relative entries are ignored
+          "/home/me/secret-project"
+        ]
+      }
+    }
+  }
+}
+```
+
+Or per project, in that project's `.zed/settings.json`:
+
+```jsonc
+{
+  "lsp": {
+    "better-discord": {
+      "initialization_options": {
+        "application_id": "YOUR_APPLICATION_ID",
+        "private": true
+      }
+    }
+  }
+}
+```
+
+A private window shows only `In Zed` (`Idle` when idle) with the Zed icon: no file, workspace,
+branch or buttons. Path matching ignores case and `/` vs `\`, and works per path component
+(`~/work` covers `~/work/app` but not `~/workshop`).
+
+### 9. Per-project display overrides
+
+`.zed/settings.json` in one project:
+
+```jsonc
+{
+  "lsp": {
+    "better-discord": {
+      "initialization_options": {
+        "application_id": "YOUR_APPLICATION_ID",   // repeat it, see above
+        "details": "Hacking on {workspace}",
+        "state": "{file_name}:{line_number}",
+        "timer": "none",
+        "buttons": [{ "label": "Docs", "url": "https://example.com/docs" }]
+      }
+    }
+  }
+}
+```
+
+Windows of this project show these texts; other projects keep your user settings. Per window
+(overridable per project): `details`, `state`, `large_text`, `small_text`, `idle.*`,
+`show_file_name`, `show_workspace`, `show_repository_button`, `buttons`, `timer`, `private`,
+`private_workspaces`. Global (the leader window's value wins, so set them in your user settings):
+`application_id`, `idle_timeout_secs`, `idle_action`, `base_icons_url`.
+
+### 10. Icons, server binary and debug logging
+
+```jsonc
+{
+  "lsp": {
+    "better-discord": {
+      "binary": {
+        "path": "C:/tools/better-discord-server.exe",   // absolute path to the server
+        "env": { "BETTER_DISCORD_LOG": "debug" }        // log every LSP event
+      },
+      "initialization_options": {
+        "application_id": "YOUR_APPLICATION_ID",
+        "base_icons_url": "https://example.com/icons/"  // serves <key>.png, zed.png, idle.png
+      }
+    }
+  }
+}
+```
+
+`base_icons_url` replaces where language, `zed` and `idle` icons (`<name>.png`) are loaded from.
+`binary.path` skips the `PATH` lookup and the download. Debug output appears in Zed's LSP log
+(**dev: open language server logs**).
+
+### 11. Everything, with defaults
+
+```jsonc
+{
+  "lsp": {
+    "better-discord": {
+      "binary": {
+        "path": "/optional/absolute/path/to/better-discord-server",
+        "env": { "BETTER_DISCORD_LOG": "info" }       // "debug" logs every LSP event
+      },
+      "initialization_options": {
+        "application_id": "YOUR_APPLICATION_ID",      // required, no default
+        "idle_timeout_secs": 300,
+        "idle_action": "show_idle",                   // or "clear"
+        "base_icons_url": "https://raw.githubusercontent.com/wioenena/better-discord-zed/main/assets/icons/",
+
+        "details": "Editing {file_name}",
+        "state": "Workspace: {workspace}",
+        "large_text": "{language}",
+        "small_text": "Zed",
+        "idle": {
+          "details": "Idle",
+          "state": "Workspace: {workspace}"
+        },
+
+        "show_file_name": true,
+        "show_workspace": true,
+        "show_repository_button": false,
+        "buttons": [],                                // max 2 incl. repository button
+        "timer": "workspace",                         // "workspace" | "file" | "none"
+        "private": false,
+        "private_workspaces": []                      // absolute or ~ paths
+      }
+    }
+  }
+}
+```
+
 ## Troubleshooting
 
 - Open Zed's LSP log (**dev: open language server logs**, pick `better-discord`) and look for
