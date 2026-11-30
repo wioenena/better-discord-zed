@@ -8,5 +8,6 @@ pub mod node;
 pub mod presence;
 pub mod protocol;
 pub mod publisher;
+pub mod template;
 pub mod util;
 pub mod watchdog;
