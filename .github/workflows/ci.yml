@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test -p better-discord-server
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: rustup target add wasm32-wasip2 && cargo build -p better_discord --target wasm32-wasip2

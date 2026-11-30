@@ -157,7 +157,7 @@ State: `windows: Map<window_id, WindowState { workspace, file, language, last_ac
       "idle_action": "show_idle",       // or "clear"
       "show_file_name": true,
       "show_workspace": true,
-      "base_icons_url": "https://raw.githubusercontent.com/xhyrom/zed-discord-presence/main/assets/icons/"
+      "base_icons_url": "https://raw.githubusercontent.com/wioenena/better-discord-zed/main/assets/icons/"
     }
   }
 }
@@ -177,7 +177,7 @@ The leader's config wins (documented). Missing `application_id` → server logs 
   we copy `assets/icons/*.png`, `assets/languages.json`, `assets/LICENSE` and `assets/NOTICE.md`
   into our `assets/` unchanged (keep the MIT notice + attribution to vscord).
 - Discord accepts https image URLs. Config `base_icons_url` (default:
-  `https://raw.githubusercontent.com/xhyrom/zed-discord-presence/main/assets/icons/`, which
+  `https://raw.githubusercontent.com/wioenena/better-discord-zed/main/assets/icons/`, which
   serves the same files today); once this repo is public, the default switches to our own raw
   URL. Icon URL = `{base_icons_url}/{icon_key}.png`.
 - Icon key resolution: `languages.json` (exact filename → key, `regex:` patterns, extension

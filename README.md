@@ -22,17 +22,27 @@ After Discord restarts, the presence reappears on the next activity in Zed.
 
 ## Install
 
-1. Install the server binary (it must be on your `PATH`):
+1. In Zed run **zed: install dev extension** and select this repository's root directory (clone
+   or unzip it first; the extension crate lives at the repo root, the server is the `server/`
+   workspace member). On first start the extension downloads the matching `better-discord-server`
+   build from this repository's GitHub Releases, so normal users need no manual server install.
+2. Developers: a server you install yourself takes precedence over the download.
 
    ```sh
    cargo install --path server
    ```
 
-2. In Zed run **zed: install dev extension** and select this repository's root directory (the
-   extension crate lives at the repo root; the server is the `server/` workspace member).
+   Resolution order: `lsp.better-discord.binary.path`, then `better-discord-server` on `PATH`,
+   then the downloaded release (an earlier download is reused if GitHub is unreachable).
 3. Create a Discord application at <https://discord.com/developers/applications>, then copy its
    **Application ID**. The name of the application is what Discord shows as "Playing ...".
 4. Add the settings below to your Zed `settings.json`.
+
+## Releasing
+
+Bump the versions (`Cargo.toml`, `server/Cargo.toml`, `extension.toml`), then
+`git tag vX.Y.Z && git push --tags`. The release workflow builds the server for every supported
+platform and attaches the archives to the GitHub release.
 
 ## Configuration
 
@@ -46,7 +56,7 @@ After Discord restarts, the presence reappears on the next activity in Zed.
       "idle_action": "show_idle",       // or "clear"
       "show_file_name": true,
       "show_workspace": true,
-      "base_icons_url": "https://raw.githubusercontent.com/xhyrom/zed-discord-presence/main/assets/icons/"
+      "base_icons_url": "https://raw.githubusercontent.com/wioenena/better-discord-zed/main/assets/icons/"
     }
   }
 }

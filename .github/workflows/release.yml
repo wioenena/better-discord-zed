@@ -1,0 +1,50 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh release create "$GITHUB_REF_NAME" --generate-notes --title "$GITHUB_REF_NAME"
+
+  build:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: x86_64-pc-windows-msvc.zip }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc, asset: aarch64-pc-windows-msvc.zip }
+          - { os: macos-latest, target: aarch64-apple-darwin, asset: aarch64-apple-darwin.tar.gz }
+          - { os: macos-latest, target: x86_64-apple-darwin, asset: x86_64-apple-darwin.tar.gz }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, asset: x86_64-unknown-linux-gnu.tar.gz }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, asset: aarch64-unknown-linux-gnu.tar.gz }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release -p better-discord-server --target ${{ matrix.target }}
+      - name: Package and upload
+        env:
+          TARGET: ${{ matrix.target }}
+          ASSET: better-discord-server-${{ matrix.asset }}
+        run: |
+          out="target/${TARGET}/release"
+          case "$ASSET" in
+            *.zip) (cd "$out" && 7z a -tzip "$GITHUB_WORKSPACE/$ASSET" better-discord-server.exe) ;;
+            *) tar -czf "$ASSET" -C "$out" better-discord-server ;;
+          esac
+          gh release upload "$GITHUB_REF_NAME" "$ASSET" --clobber

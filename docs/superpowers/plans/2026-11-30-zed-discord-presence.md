@@ -15,7 +15,7 @@
 - Language server id / settings key: `better-discord`. Server binary name: `better-discord-server`. Extension id: `better-discord`.
 - Extension target: `wasm32-wasip2`. Server targets Windows (primary), macOS, Linux.
 - No code copied from xhyrom/zed-discord-presence (GPL-3). Only `assets/icons/*.png`, `assets/languages.json`, `assets/LICENSE`, `assets/NOTICE.md` are copied unchanged (MIT, from vscord). Reference clone: `C:\Users\wioen\AppData\Local\Temp\claude\b727479cb6739421\68b53560-6901-48f2-b2b2-dabb38d5b3d5\scratchpad\ref`.
-- Defaults: `idle_timeout_secs = 300`, `idle_action = "show_idle"`, `show_file_name = true`, `show_workspace = true`, `base_icons_url = "https://raw.githubusercontent.com/xhyrom/zed-discord-presence/main/assets/icons/"`.
+- Defaults: `idle_timeout_secs = 300`, `idle_action = "show_idle"`, `show_file_name = true`, `show_workspace = true`, `base_icons_url = "https://raw.githubusercontent.com/wioenena/better-discord-zed/main/assets/icons/"`.
 - Timing: aggregator tick 1 s; Discord min send interval 2 s (newest wins); reconnect backoff 1 s doubling to 30 s cap; parent-process watchdog every 5 s.
 - All timestamps are Unix **milliseconds** (`i64`). Field `session_start_unix_ms` replaces the spec's `session_start_unix`.
 - Socket name: env `BETTER_DISCORD_SOCKET` if set, else `better-discord-<username>`.

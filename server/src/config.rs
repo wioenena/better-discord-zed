@@ -25,7 +25,7 @@ impl Default for Config {
             show_file_name: true,
             show_workspace: true,
             base_icons_url:
-                "https://raw.githubusercontent.com/xhyrom/zed-discord-presence/main/assets/icons/"
+                "https://raw.githubusercontent.com/wioenena/better-discord-zed/main/assets/icons/"
                     .to_string(),
         }
     }
