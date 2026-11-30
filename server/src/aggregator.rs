@@ -1,6 +1,7 @@
-use crate::config::{Config, IdleAction};
+use crate::config::{default_templates, Config, IdleAction};
 use crate::icons::{icon_key, icon_url, language_display};
 use crate::protocol::Message;
+use crate::template::{render, Vars};
 use std::collections::HashMap;
 
 pub use crate::presence::Presence;
@@ -12,7 +13,10 @@ struct WindowState {
     workspace_name: String,
     session_start_unix_ms: i64,
     file_name: Option<String>,
+    file_path: Option<String>,
     language_id: Option<String>,
+    line: Option<u32>,
+    column: Option<u32>,
     last_activity: i64,
 }
 
@@ -44,7 +48,10 @@ impl Aggregator {
                         workspace_name: String::new(),
                         session_start_unix_ms,
                         file_name: None,
+                        file_path: None,
                         language_id: None,
+                        line: None,
+                        column: None,
                         last_activity: now_ms,
                     });
                 w.workspace_name = workspace_name;
@@ -55,13 +62,19 @@ impl Aggregator {
                 window_id,
                 file_name,
                 language_id,
+                file_path,
+                line,
+                column,
                 ..
             } => {
                 if let Some(w) = self.windows.get_mut(&window_id) {
                     w.last_activity = now_ms;
                     if file_name.is_some() {
                         w.file_name = file_name;
+                        w.file_path = file_path;
                         w.language_id = language_id;
+                        w.line = line;
+                        w.column = column;
                     }
                 }
             }
@@ -84,50 +97,68 @@ impl Aggregator {
         }
         let base = &self.config.base_icons_url;
         let zed = icon_url(base, "zed");
-        let state = self
-            .config
-            .show_workspace
-            .then(|| format!("Workspace: {}", w.workspace_name));
+        let tpl = &self.config.templates;
+        let show_file = self.config.show_file_name;
+        let file = w.file_name.as_deref();
+        let key = file.map(|f| icon_key(f, w.language_id.as_deref()));
+        let language = file
+            .zip(key.as_deref())
+            .map(|(_, k)| language_display(w.language_id.as_deref(), k));
+        let vars = Vars {
+            file_name: file.filter(|_| show_file),
+            file_path: w.file_path.as_deref().filter(|_| show_file),
+            language: language.as_deref(),
+            workspace: self
+                .config
+                .show_workspace
+                .then_some(w.workspace_name.as_str()),
+            line_number: w.line,
+            column: w.column,
+        };
+        let defaults = default_templates();
 
-        let (details, large_image, large_text, small_image, small_text);
+        let (details, state, large_image, large_text, small_image, small_text);
         if idle {
-            details = "Idle".to_string();
+            details = field(&tpl.idle_details, &defaults.idle_details, &vars, None);
+            state = field(&tpl.idle_state, &defaults.idle_state, &vars, None);
             large_image = zed;
-            large_text = "Zed".to_string();
+            large_text = Some("Zed".to_string());
             small_image = icon_url(base, "idle");
-            small_text = "Idle".to_string();
+            small_text = Some("Idle".to_string());
         } else {
-            match w.file_name.as_deref() {
-                Some(file) => {
-                    let key = icon_key(file, w.language_id.as_deref());
-                    large_image = icon_url(base, &key);
-                    large_text = language_display(w.language_id.as_deref(), &key);
-                    details = if self.config.show_file_name {
-                        format!("Editing {file}")
-                    } else {
-                        "In Zed".to_string()
-                    };
-                }
-                None => {
-                    details = "In Zed".to_string();
-                    large_image = zed.clone();
-                    large_text = "Zed".to_string();
-                }
-            }
+            details = field(&tpl.details, &defaults.details, &vars, Some("In Zed"));
+            state = field(&tpl.state, &defaults.state, &vars, None);
+            large_text = field(&tpl.large_text, &defaults.large_text, &vars, Some("Zed"));
+            large_image = match &key {
+                Some(k) => icon_url(base, k),
+                None => zed.clone(),
+            };
             small_image = zed;
-            small_text = "Zed".to_string();
+            small_text = field(&tpl.small_text, &defaults.small_text, &vars, None);
         }
 
         Some(Presence {
-            details: clamp_field(details),
+            details: details.and_then(clamp_field),
             state: state.and_then(clamp_field),
             large_image: Some(large_image),
-            large_text: Some(large_text),
+            large_text: large_text.and_then(clamp_field),
             small_image: Some(small_image),
-            small_text: Some(small_text),
+            small_text: small_text.and_then(clamp_field),
             start_unix_ms: w.session_start_unix_ms,
         })
     }
+}
+
+/// Renders one field: user template, then default template, then `fallback`.
+/// An empty user template hides the field.
+fn field(user: &str, default: &str, vars: &Vars, fallback: Option<&str>) -> Option<String> {
+    if user.is_empty() {
+        return None;
+    }
+    render(user, vars)
+        .or_else(|_| render(default, vars))
+        .ok()
+        .or_else(|| fallback.map(String::from))
 }
 
 /// Discord requires 2..=128 chars: truncate char-safely, drop too-short fields.
@@ -313,5 +344,90 @@ mod tests {
         let p = a.render(1).unwrap();
         assert_eq!(p.details, s("In Zed"));
         assert_eq!(p.state, None);
+    }
+
+    fn act_pos(id: &str, file: &str, line: Option<u32>, col: Option<u32>, at: i64) -> Message {
+        Message::Activity {
+            window_id: id.into(),
+            file_name: s(file),
+            language_id: s("rust"),
+            at_unix_ms: at,
+            file_path: s(&format!("src/{file}")),
+            line,
+            column: col,
+        }
+    }
+    fn with_tpl(f: impl FnOnce(&mut crate::config::Templates)) -> Config {
+        let mut c = cfg();
+        f(&mut c.templates);
+        c
+    }
+    const POS_TPL: &str = "Working on {file_name}:{line_number}@{column}";
+
+    #[test]
+    fn custom_details_with_position() {
+        let mut a = Aggregator::new(with_tpl(|t| t.details = POS_TPL.into()));
+        a.apply(hello("a", "proj", 1), 0);
+        a.apply(act_pos("a", "main.rs", Some(42), Some(7), 0), 0);
+        assert_eq!(a.render(1).unwrap().details, s("Working on main.rs:42@7"));
+    }
+
+    #[test]
+    fn missing_position_falls_back_to_default() {
+        let mut a = Aggregator::new(with_tpl(|t| t.details = POS_TPL.into()));
+        a.apply(hello("a", "proj", 1), 0);
+        a.apply(act_pos("a", "main.rs", None, None, 0), 0);
+        assert_eq!(a.render(1).unwrap().details, s("Editing main.rs"));
+    }
+
+    #[test]
+    fn position_kept_without_file_cleared_on_new_file() {
+        let mut a = Aggregator::new(with_tpl(|t| t.details = POS_TPL.into()));
+        a.apply(hello("a", "proj", 1), 0);
+        a.apply(act_pos("a", "main.rs", Some(42), Some(7), 0), 0);
+        a.apply(act("a", None, None, 1), 1);
+        assert_eq!(a.render(2).unwrap().details, s("Working on main.rs:42@7"));
+        a.apply(act_pos("a", "lib.rs", None, None, 3), 3);
+        assert_eq!(a.render(4).unwrap().details, s("Editing lib.rs"));
+    }
+
+    #[test]
+    fn no_file_falls_back_to_in_zed() {
+        let mut a = Aggregator::new(cfg());
+        a.apply(hello("a", "proj", 1), 0);
+        let p = a.render(1).unwrap();
+        assert_eq!(p.details, s("In Zed"));
+        assert_eq!(p.large_text, s("Zed"));
+    }
+
+    #[test]
+    fn empty_template_hides_field() {
+        let mut a = Aggregator::new(with_tpl(|t| t.state = String::new()));
+        a.apply(hello("a", "proj", 1), 0);
+        a.apply(act("a", Some("main.rs"), Some("rust"), 0), 0);
+        assert_eq!(a.render(1).unwrap().state, None);
+    }
+
+    #[test]
+    fn idle_template() {
+        let mut a = Aggregator::new(with_tpl(|t| t.idle_details = "AFK in {workspace}".into()));
+        a.apply(hello("a", "proj", 1), 0);
+        a.apply(act("a", Some("main.rs"), Some("rust"), 0), 0);
+        assert_eq!(a.render(300_000).unwrap().details, s("AFK in proj"));
+    }
+
+    #[test]
+    fn show_file_name_false_hides_file_placeholders() {
+        let mut a = Aggregator::new(Config {
+            show_file_name: false,
+            templates: crate::config::Templates {
+                details: "{file_name}".into(),
+                ..crate::config::default_templates()
+            },
+            ..cfg()
+        });
+        a.apply(hello("a", "p", 1), 0);
+        a.apply(act("a", Some("x.rs"), Some("rust"), 0), 0);
+        assert_eq!(a.render(1).unwrap().details, s("In Zed"));
     }
 }

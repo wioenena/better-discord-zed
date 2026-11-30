@@ -6,6 +6,28 @@ pub enum IdleAction {
     Clear,
 }
 
+/// User-configurable presence text templates (`""` hides the field).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Templates {
+    pub details: String,
+    pub state: String,
+    pub large_text: String,
+    pub small_text: String,
+    pub idle_details: String,
+    pub idle_state: String,
+}
+
+pub fn default_templates() -> Templates {
+    Templates {
+        details: "Editing {file_name}".into(),
+        state: "Workspace: {workspace}".into(),
+        large_text: "{language}".into(),
+        small_text: "Zed".into(),
+        idle_details: "Idle".into(),
+        idle_state: "Workspace: {workspace}".into(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub application_id: Option<String>,
@@ -14,6 +36,7 @@ pub struct Config {
     pub show_file_name: bool,
     pub show_workspace: bool,
     pub base_icons_url: String,
+    pub templates: Templates,
 }
 
 impl Default for Config {
@@ -27,6 +50,7 @@ impl Default for Config {
             base_icons_url:
                 "https://raw.githubusercontent.com/wioenena/better-discord-zed/main/assets/icons/"
                     .to_string(),
+            templates: default_templates(),
         }
     }
 }
@@ -62,6 +86,19 @@ impl Config {
                 c.base_icons_url = s.to_string();
             }
         }
+        let str_of = |o: &serde_json::Map<String, serde_json::Value>, k: &str, d: &mut String| {
+            if let Some(s) = o.get(k).and_then(|v| v.as_str()) {
+                *d = s.to_string();
+            }
+        };
+        str_of(obj, "details", &mut c.templates.details);
+        str_of(obj, "state", &mut c.templates.state);
+        str_of(obj, "large_text", &mut c.templates.large_text);
+        str_of(obj, "small_text", &mut c.templates.small_text);
+        if let Some(idle) = obj.get("idle").and_then(|v| v.as_object()) {
+            str_of(idle, "details", &mut c.templates.idle_details);
+            str_of(idle, "state", &mut c.templates.idle_state);
+        }
         c
     }
 }
@@ -95,5 +132,52 @@ mod tests {
         let c = Config::from_init_options(Some(&v));
         assert_eq!(c.idle_action, IdleAction::ShowIdle);
         assert_eq!(c.idle_timeout, Duration::from_secs(300));
+    }
+
+    #[test]
+    fn templates_default() {
+        let t = Config::from_init_options(None).templates;
+        assert_eq!(t, default_templates());
+        assert_eq!(t.details, "Editing {file_name}");
+        assert_eq!(t.idle_details, "Idle");
+    }
+
+    #[test]
+    fn templates_parse_all() {
+        let v = json!({"details":"d","state":"s","large_text":"l","small_text":"m","idle":{"details":"id","state":"is"}});
+        let t = Config::from_init_options(Some(&v)).templates;
+        assert_eq!(
+            t,
+            Templates {
+                details: "d".into(),
+                state: "s".into(),
+                large_text: "l".into(),
+                small_text: "m".into(),
+                idle_details: "id".into(),
+                idle_state: "is".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn templates_non_string_falls_back() {
+        let v = json!({"details":5,"state":null,"idle":{"details":true},"large_text":[]});
+        assert_eq!(
+            Config::from_init_options(Some(&v)).templates,
+            default_templates()
+        );
+        let v = json!({"idle":"x"});
+        assert_eq!(
+            Config::from_init_options(Some(&v)).templates,
+            default_templates()
+        );
+    }
+
+    #[test]
+    fn templates_empty_string_kept() {
+        let v = json!({"state":"","idle":{"state":""}});
+        let t = Config::from_init_options(Some(&v)).templates;
+        assert_eq!(t.state, "");
+        assert_eq!(t.idle_state, "");
     }
 }

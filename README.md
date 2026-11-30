@@ -65,6 +65,47 @@ platform and attaches the archives to the GitHub release.
 Only `application_id` is required. The leader's configuration wins when windows disagree.
 Language icons are loaded from `base_icons_url`, so no Discord art assets need to be uploaded.
 
+### Presence text templates
+
+Optional keys inside `initialization_options`:
+
+| Key | Default |
+|---|---|
+| `details` | `Editing {file_name}` |
+| `state` | `Workspace: {workspace}` |
+| `large_text` | `{language}` |
+| `small_text` | `Zed` |
+| `idle.details` | `Idle` |
+| `idle.state` | `Workspace: {workspace}` |
+
+```jsonc
+"details": "Working on {file_name}:{line_number}@{column}",
+"idle": { "details": "AFK in {workspace}" }
+```
+
+| Placeholder | Value |
+|---|---|
+| `{file_name}` | Current file name |
+| `{file_path}` | Workspace-relative path, `/`-separated |
+| `{language}` | Language display name |
+| `{workspace}` | Workspace name |
+| `{line_number}` | Cursor line (1-based) |
+| `{column}` | Cursor column (1-based) |
+
+Rules:
+
+- If a placeholder has no value (no file yet, no cursor position yet, or hidden by
+  `show_file_name: false` / `show_workspace: false`), the field falls back to its default
+  template. If that is unrenderable too, `details` shows `In Zed`, `large_text` shows `Zed`,
+  and the other fields are hidden.
+- Unknown `{...}` placeholders are left as-is. An empty string hides the field; non-string
+  values use the default. Fields are limited to 2..=128 characters.
+- Idle uses `idle.details` / `idle.state` with the last file's values; idle images and small
+  text are unchanged.
+- The cursor position is learned from editor requests (edits, code actions, hover, highlights).
+  Discord allows only 5 presence updates per 20 seconds, so the line number can lag a few
+  seconds during fast movement.
+
 ## Troubleshooting
 
 - Open Zed's LSP log (**dev: open language server logs**, pick `better-discord`) and look for
