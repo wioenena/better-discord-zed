@@ -39,6 +39,25 @@ pub fn workspace_from_init(params: &InitializeParams) -> (String, String) {
     ("Zed".to_string(), String::new())
 }
 
+/// File path relative to `workspace_path` (decoded, `/`-separated); None if outside or unknown.
+pub fn relative_path(uri: &Url, workspace_path: &str) -> Option<String> {
+    if workspace_path.is_empty() {
+        return None;
+    }
+    let file = uri.to_file_path().ok()?.to_string_lossy().replace('\\', "/");
+    let ws = workspace_path.replace('\\', "/");
+    let ws = ws.trim_end_matches('/');
+    let norm = |s: &str| if cfg!(windows) { s.to_lowercase() } else { s.to_string() };
+    let (nf, nw) = (norm(&file), norm(ws));
+    let rest = nf.strip_prefix(&nw)?.strip_prefix('/')?;
+    if rest.is_empty() {
+        return None;
+    }
+    // Lowercasing may change byte length; slice the original by char count of the prefix.
+    let skip = file.len() - rest.len();
+    file.get(skip..).map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,5 +87,35 @@ mod tests {
         let expected = folder.to_file_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| folder.path().to_string());
         assert_eq!(workspace_from_init(&p), ("proj".to_string(), expected));
         assert_eq!(workspace_from_init(&InitializeParams::default()), ("Zed".to_string(), String::new()));
+    }
+
+    #[cfg(windows)]
+    const WS: &str = r"C:\code\proj";
+    #[cfg(not(windows))]
+    const WS: &str = "/code/proj";
+
+    #[test]
+    fn relative_path_inside() {
+        let u = Url::parse("file:///C:/code/proj/src/main.rs").unwrap();
+        #[cfg(not(windows))]
+        let u = Url::parse("file:///code/proj/src/main.rs").unwrap();
+        assert_eq!(relative_path(&u, WS).as_deref(), Some("src/main.rs"));
+        assert_eq!(relative_path(&u, ""), None);
+    }
+
+    #[test]
+    fn relative_path_outside() {
+        let u = Url::parse("file:///C:/code/other/main.rs").unwrap();
+        #[cfg(not(windows))]
+        let u = Url::parse("file:///code/other/main.rs").unwrap();
+        assert_eq!(relative_path(&u, WS), None);
+    }
+
+    #[test]
+    fn relative_path_decodes() {
+        let u = Url::parse("file:///C:/code/proj/a%20b/%C4%9F.rs").unwrap();
+        #[cfg(not(windows))]
+        let u = Url::parse("file:///code/proj/a%20b/%C4%9F.rs").unwrap();
+        assert_eq!(relative_path(&u, WS).as_deref(), Some("a b/ğ.rs"));
     }
 }
