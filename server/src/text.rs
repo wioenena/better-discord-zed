@@ -16,10 +16,7 @@ fn line_content_len(rope: &Rope, line: usize) -> usize {
     let mut len = slice.len_chars();
     while len > 0 {
         let c = slice.char(len - 1);
-        if matches!(
-            c,
-            '\n' | '\r' | '\u{0b}' | '\u{0c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
-        ) {
+        if matches!(c, '\n' | '\r') {
             len -= 1;
         } else {
             break;
@@ -155,6 +152,14 @@ mod tests {
     #[test]
     fn crlf_counts_once() {
         assert_eq!(doc("a\r\nb").line_count(&uri()), Some(2));
+    }
+
+    #[test]
+    fn unicode_separator_is_not_a_line_break() {
+        let mut d = doc("a\u{2028}b\nc");
+        assert_eq!(d.line_count(&uri()), Some(2));
+        d.apply(&uri(), &[change(1, 0, 1, 0, "X")]);
+        assert_eq!(d.docs[&uri()].to_string(), "a\u{2028}b\nXc");
     }
 
     #[test]
