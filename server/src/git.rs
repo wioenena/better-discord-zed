@@ -120,6 +120,10 @@ pub fn normalize_remote(url: &str) -> Option<String> {
     if host.len() < 2 || !path.contains('/') || path.ends_with('/') {
         return None;
     }
+    // Never risk leaking credentials or tokens: reject anything unusual left in the path.
+    if path.contains(['@', '?', '#']) {
+        return None;
+    }
     Some(format!("https://{host}/{path}"))
 }
 
@@ -238,6 +242,8 @@ mod tests {
 
     #[test]
     fn normalize_cases() {
+        assert_eq!(normalize_remote("https://u:pa/ss@github.com/o/r.git"), None);
+        assert_eq!(normalize_remote("https://github.com/o/r?token=x"), None);
         let n = normalize_remote;
         assert_eq!(
             n("git@github.com:o/r.git").as_deref(),
