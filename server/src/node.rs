@@ -44,6 +44,7 @@ const RENDER_TICK: Duration = Duration::from_secs(1);
 #[derive(Default)]
 struct Remembered {
     hello: Option<Message>,
+    git: Option<Message>,
     activity: Option<Message>,
 }
 
@@ -53,13 +54,12 @@ impl Remembered {
             Message::Hello { .. } => self.hello = Some(msg.clone()),
             Message::Activity { .. } => self.activity = Some(msg.clone()),
             Message::Bye { .. } => *self = Remembered::default(),
-            // TODO(tpl-d): remember Git state for replay after re-election.
-            Message::Git { .. } => {}
+            Message::Git { .. } => self.git = Some(msg.clone()),
         }
     }
 
     fn replay(&self) -> impl Iterator<Item = &Message> {
-        [&self.hello, &self.activity].into_iter().flatten()
+        [&self.hello, &self.git, &self.activity].into_iter().flatten()
     }
 }
 
@@ -248,5 +248,51 @@ async fn serve_connection(stream: Stream, tx: UnboundedSender<Message>) {
     debug!("peer disconnected; removing {} window(s)", seen.len());
     for window_id in seen {
         let _ = tx.send(Message::Bye { window_id });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg_kind(m: &Message) -> &'static str {
+        match m {
+            Message::Hello { .. } => "hello",
+            Message::Git { .. } => "git",
+            Message::Activity { .. } => "activity",
+            Message::Bye { .. } => "bye",
+        }
+    }
+
+    #[test]
+    fn remembered_replays_git() {
+        let mut mem = Remembered::default();
+        mem.note(&Message::Activity {
+            window_id: "a".into(),
+            file_name: None,
+            language_id: None,
+            at_unix_ms: 0,
+            file_path: None,
+            line: None,
+            column: None,
+            line_count: None,
+        });
+        mem.note(&Message::Git {
+            window_id: "a".into(),
+            branch: Some("main".into()),
+            repository_url: None,
+        });
+        mem.note(&Message::Hello {
+            protocol: PROTOCOL_VERSION,
+            window_id: "a".into(),
+            workspace_name: "p".into(),
+            workspace_path: "/p".into(),
+            session_start_unix_ms: 0,
+            display_options: None,
+        });
+        let kinds: Vec<_> = mem.replay().map(msg_kind).collect();
+        assert_eq!(kinds, ["hello", "git", "activity"]);
+        mem.note(&Message::Bye { window_id: "a".into() });
+        assert_eq!(mem.replay().count(), 0);
     }
 }

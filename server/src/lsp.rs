@@ -1,7 +1,10 @@
 use crate::config::Config;
+use crate::git::read_git;
 use crate::protocol::{Message, PROTOCOL_VERSION};
+use crate::text::Documents;
 use crate::util::{file_name_from_uri, now_unix_ms, relative_path, workspace_from_init};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tokio::sync::mpsc::UnboundedSender;
@@ -10,6 +13,38 @@ use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 use tower_lsp::{Client, LanguageServer};
 use tracing::{debug, error};
+
+const GIT_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Polls the workspace git state and reports changes until the channel closes.
+async fn poll_git(window_id: String, workspace: PathBuf, tx: UnboundedSender<Message>) {
+    let mut last: Option<(Option<String>, Option<String>)> = None;
+    let mut ticker = tokio::time::interval(GIT_POLL_INTERVAL);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        if tx.is_closed() {
+            return;
+        }
+        let ws = workspace.clone();
+        let info = tokio::task::spawn_blocking(move || read_git(&ws)).await.ok().flatten();
+        let cur = (
+            info.as_ref().and_then(|i| i.branch.clone()),
+            info.and_then(|i| i.repository_url),
+        );
+        if last.as_ref() != Some(&cur) {
+            let msg = Message::Git {
+                window_id: window_id.clone(),
+                branch: cur.0.clone(),
+                repository_url: cur.1.clone(),
+            };
+            if tx.send(msg).is_err() {
+                return;
+            }
+            last = Some(cur);
+        }
+    }
+}
 
 pub const MISSING_APP_ID_MSG: &str =
     "better-discord: set lsp.better-discord.initialization_options.application_id";
@@ -51,6 +86,7 @@ pub struct Backend {
     missing_app_id: AtomicBool,
     workspace_path: OnceLock<String>,
     cursor: Mutex<Cursor>,
+    documents: Mutex<Documents>,
 }
 
 impl Backend {
@@ -68,6 +104,7 @@ impl Backend {
             missing_app_id: AtomicBool::new(false),
             workspace_path: OnceLock::new(),
             cursor: Mutex::new(Cursor::default()),
+            documents: Mutex::new(Documents::default()),
         }
     }
 
@@ -91,7 +128,7 @@ impl Backend {
             file_path: relative_path(uri, ws),
             line: pos.map(|(l, _)| l + 1),
             column: pos.map(|(_, c)| c + 1),
-            line_count: None,
+            line_count: self.documents.lock().unwrap().line_count(uri),
         });
     }
 }
@@ -107,13 +144,15 @@ impl LanguageServer for Backend {
             .store(config.application_id.is_none(), Ordering::SeqCst);
         let (workspace_name, workspace_path) = workspace_from_init(&params);
         let _ = self.workspace_path.set(workspace_path.clone());
+        let window_id_for_git = window_id.clone();
+        let workspace_for_git = workspace_path.clone();
         let hello = Message::Hello {
             protocol: PROTOCOL_VERSION,
             window_id: window_id.clone(),
             workspace_name,
             workspace_path,
             session_start_unix_ms: started,
-            display_options: None,
+            display_options: params.initialization_options.clone(),
         };
         debug!(method = "initialize", uri = "");
         if let Some(tx) = self.init_tx.lock().unwrap().take() {
@@ -126,6 +165,8 @@ impl LanguageServer for Backend {
             });
         }
         let _ = self.tx.send(hello);
+        // The first tick fires immediately, so git state follows Hello right away.
+        tokio::spawn(poll_git(window_id_for_git, PathBuf::from(workspace_for_git), self.tx.clone()));
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
                 text_document_sync: Some(TextDocumentSyncCapability::Options(
@@ -174,12 +215,14 @@ impl LanguageServer for Backend {
             .lock()
             .unwrap()
             .insert(uri.clone(), p.text_document.language_id);
+        self.documents.lock().unwrap().open(&uri, &p.text_document.text);
         self.activity(&uri);
     }
 
     async fn did_change(&self, p: DidChangeTextDocumentParams) {
         let uri = p.text_document.uri;
         debug!(method = "did_change", uri = %uri);
+        self.documents.lock().unwrap().apply(&uri, &p.content_changes);
         if let Some(r) = p.content_changes.iter().rev().find_map(|c| c.range) {
             self.set_cursor(&uri, r.start);
         }
@@ -197,6 +240,7 @@ impl LanguageServer for Backend {
         debug!(method = "did_close", uri = %uri);
         self.languages.lock().unwrap().remove(&uri);
         self.cursor.lock().unwrap().clear(&uri);
+        self.documents.lock().unwrap().close(&uri);
         let _ = self.tx.send(Message::Activity {
             window_id: self.window_id(),
             file_name: None,

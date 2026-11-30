@@ -44,6 +44,10 @@ fn unique_socket() -> String {
 }
 
 fn spawn_node(socket: &str) -> TestNode {
+    spawn_node_with(socket, Config::default())
+}
+
+fn spawn_node_with(socket: &str, config: Config) -> TestNode {
     let (tx, rx) = unbounded_channel();
     let token = CancellationToken::new();
     let rec = Arc::new(Mutex::new(Vec::new()));
@@ -53,7 +57,7 @@ fn spawn_node(socket: &str) -> TestNode {
         c.fetch_add(1, Ordering::SeqCst);
         Box::new(RecordingSink { rec: r.clone() }) as Box<dyn PresenceSink>
     });
-    let handle = tokio::spawn(run_node(socket.to_string(), Config::default(), rx, factory, token.clone()));
+    let handle = tokio::spawn(run_node(socket.to_string(), config, rx, factory, token.clone()));
     TestNode { tx, token, handle, rec, sinks_created }
 }
 
@@ -230,6 +234,30 @@ async fn oversized_line_drops_connection() {
     raw2.write_all(encode(&activity("raw2", "raw2.rs")).as_bytes()).await.unwrap();
     raw2.flush().await.unwrap();
     wait_until("Editing raw2.rs", T5, || has(&a.rec, "Editing raw2.rs")).await;
+    a.token.cancel();
+    tokio::time::timeout(Duration::from_secs(2), a.handle).await.expect("returns promptly").unwrap();
+}
+
+#[tokio::test]
+async fn git_message_reaches_leader() {
+    let sock = unique_socket();
+    let cfg = Config::from_init_options(Some(&serde_json::json!({"details": "on {git_branch}"})));
+    let a = spawn_node_with(&sock, cfg);
+    a.tx.send(hello("a")).unwrap();
+    wait_until("a leads", T5, || a.sinks_created.load(Ordering::SeqCst) == 1).await;
+
+    let name = better_discord_server::election::to_name(&sock).unwrap();
+    let mut raw = Stream::connect(name).await.unwrap();
+    raw.write_all(encode(&hello("f")).as_bytes()).await.unwrap();
+    raw.write_all(
+        encode(&Message::Git { window_id: "f".into(), branch: Some("main".into()), repository_url: None })
+            .as_bytes(),
+    )
+    .await
+    .unwrap();
+    raw.write_all(encode(&activity("f", "f.rs")).as_bytes()).await.unwrap();
+    raw.flush().await.unwrap();
+    wait_until("on main", T5, || has(&a.rec, "on main")).await;
     a.token.cancel();
     tokio::time::timeout(Duration::from_secs(2), a.handle).await.expect("returns promptly").unwrap();
 }
