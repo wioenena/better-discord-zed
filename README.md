@@ -399,7 +399,7 @@ Windows of this project show these texts; other projects keep your user settings
   "lsp": {
     "better-discord": {
       "binary": {
-        "path": "/optional/absolute/path/to/better-discord-server",
+        // "path": "C:\\path\\to\\better-discord-server.exe",  // optional; omit to use PATH / auto-download
         "env": { "BETTER_DISCORD_LOG": "info" }       // "debug" logs every LSP event
       },
       "initialization_options": {
