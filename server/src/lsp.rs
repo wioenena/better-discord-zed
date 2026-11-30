@@ -27,7 +27,10 @@ async fn poll_git(window_id: String, workspace: PathBuf, tx: UnboundedSender<Mes
             return;
         }
         let ws = workspace.clone();
-        let info = tokio::task::spawn_blocking(move || read_git(&ws)).await.ok().flatten();
+        let info = tokio::task::spawn_blocking(move || read_git(&ws))
+            .await
+            .ok()
+            .flatten();
         let cur = (
             info.as_ref().and_then(|i| i.branch.clone()),
             info.and_then(|i| i.repository_url),
@@ -43,6 +46,51 @@ async fn poll_git(window_id: String, workspace: PathBuf, tx: UnboundedSender<Mes
             }
             last = Some(cur);
         }
+    }
+}
+
+/// Workspace name sent in `Hello` (private windows never reveal it).
+fn hello_workspace_name(private: bool, name: String) -> String {
+    if private {
+        "Zed".to_string()
+    } else {
+        name
+    }
+}
+
+/// Builds the Activity message; a private window sends no file details at all.
+#[allow(clippy::too_many_arguments)]
+fn build_activity(
+    private: bool,
+    window_id: String,
+    uri: &Url,
+    language_id: Option<String>,
+    pos: Option<(u32, u32)>,
+    workspace: &str,
+    line_count: Option<u32>,
+    at_unix_ms: i64,
+) -> Message {
+    if private {
+        return Message::Activity {
+            window_id,
+            file_name: None,
+            language_id: None,
+            at_unix_ms,
+            file_path: None,
+            line: None,
+            column: None,
+            line_count: None,
+        };
+    }
+    Message::Activity {
+        window_id,
+        file_name: file_name_from_uri(uri),
+        language_id,
+        at_unix_ms,
+        file_path: relative_path(uri, workspace),
+        line: pos.map(|(l, _)| l + 1),
+        column: pos.map(|(_, c)| c + 1),
+        line_count,
     }
 }
 
@@ -65,7 +113,8 @@ pub struct Cursor {
 
 impl Cursor {
     pub fn update(&mut self, uri: &Url, pos: Position) {
-        self.positions.insert(uri.clone(), (pos.line, pos.character));
+        self.positions
+            .insert(uri.clone(), (pos.line, pos.character));
     }
 
     pub fn get(&self, uri: &Url) -> Option<(u32, u32)> {
@@ -85,6 +134,7 @@ pub struct Backend {
     languages: Mutex<HashMap<Url, String>>,
     missing_app_id: AtomicBool,
     workspace_path: OnceLock<String>,
+    private: AtomicBool,
     cursor: Mutex<Cursor>,
     documents: Mutex<Documents>,
 }
@@ -103,6 +153,7 @@ impl Backend {
             languages: Mutex::new(HashMap::new()),
             missing_app_id: AtomicBool::new(false),
             workspace_path: OnceLock::new(),
+            private: AtomicBool::new(false),
             cursor: Mutex::new(Cursor::default()),
             documents: Mutex::new(Documents::default()),
         }
@@ -120,16 +171,17 @@ impl Backend {
         let language_id = self.languages.lock().unwrap().get(uri).cloned();
         let pos = self.cursor.lock().unwrap().get(uri);
         let ws = self.workspace_path.get().map(String::as_str).unwrap_or("");
-        let _ = self.tx.send(Message::Activity {
-            window_id: self.window_id(),
-            file_name: file_name_from_uri(uri),
+        let line_count = self.documents.lock().unwrap().line_count(uri);
+        let _ = self.tx.send(build_activity(
+            self.private.load(Ordering::SeqCst),
+            self.window_id(),
+            uri,
             language_id,
-            at_unix_ms: now_unix_ms(),
-            file_path: relative_path(uri, ws),
-            line: pos.map(|(l, _)| l + 1),
-            column: pos.map(|(_, c)| c + 1),
-            line_count: self.documents.lock().unwrap().line_count(uri),
-        });
+            pos,
+            ws,
+            line_count,
+            now_unix_ms(),
+        ));
     }
 }
 
@@ -144,6 +196,9 @@ impl LanguageServer for Backend {
             .store(config.application_id.is_none(), Ordering::SeqCst);
         let (workspace_name, workspace_path) = workspace_from_init(&params);
         let _ = self.workspace_path.set(workspace_path.clone());
+        let private = config.display.is_private(&workspace_path);
+        self.private.store(private, Ordering::SeqCst);
+        let workspace_name = hello_workspace_name(private, workspace_name);
         let window_id_for_git = window_id.clone();
         let workspace_for_git = workspace_path.clone();
         let hello = Message::Hello {
@@ -166,7 +221,13 @@ impl LanguageServer for Backend {
         }
         let _ = self.tx.send(hello);
         // The first tick fires immediately, so git state follows Hello right away.
-        tokio::spawn(poll_git(window_id_for_git, PathBuf::from(workspace_for_git), self.tx.clone()));
+        if !private && !workspace_for_git.is_empty() {
+            tokio::spawn(poll_git(
+                window_id_for_git,
+                PathBuf::from(workspace_for_git),
+                self.tx.clone(),
+            ));
+        }
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
                 text_document_sync: Some(TextDocumentSyncCapability::Options(
@@ -215,14 +276,20 @@ impl LanguageServer for Backend {
             .lock()
             .unwrap()
             .insert(uri.clone(), p.text_document.language_id);
-        self.documents.lock().unwrap().open(&uri, &p.text_document.text);
+        self.documents
+            .lock()
+            .unwrap()
+            .open(&uri, &p.text_document.text);
         self.activity(&uri);
     }
 
     async fn did_change(&self, p: DidChangeTextDocumentParams) {
         let uri = p.text_document.uri;
         debug!(method = "did_change", uri = %uri);
-        self.documents.lock().unwrap().apply(&uri, &p.content_changes);
+        self.documents
+            .lock()
+            .unwrap()
+            .apply(&uri, &p.content_changes);
         if let Some(r) = p.content_changes.iter().rev().find_map(|c| c.range) {
             self.set_cursor(&uri, r.start);
         }
@@ -294,6 +361,60 @@ mod tests {
 
     fn uri() -> Url {
         Url::parse("file:///code/proj/a.rs").unwrap()
+    }
+
+    #[test]
+    fn private_window_redacts_activity() {
+        let u = Url::parse("file:///code/proj/a.rs").unwrap();
+        let m = build_activity(
+            true,
+            "w".into(),
+            &u,
+            Some("rust".into()),
+            Some((1, 2)),
+            "/code/proj",
+            Some(9),
+            5,
+        );
+        match m {
+            Message::Activity {
+                file_name,
+                language_id,
+                file_path,
+                line,
+                column,
+                line_count,
+                ..
+            } => {
+                assert!(file_name.is_none() && language_id.is_none() && file_path.is_none());
+                assert!(line.is_none() && column.is_none() && line_count.is_none());
+            }
+            _ => panic!("not activity"),
+        }
+        match build_activity(
+            false,
+            "w".into(),
+            &u,
+            Some("rust".into()),
+            Some((1, 2)),
+            "/code/proj",
+            Some(9),
+            5,
+        ) {
+            Message::Activity {
+                file_name, line, ..
+            } => {
+                assert_eq!(file_name.as_deref(), Some("a.rs"));
+                assert_eq!(line, Some(2));
+            }
+            _ => panic!("not activity"),
+        }
+    }
+
+    #[test]
+    fn private_window_hello_name_is_zed() {
+        assert_eq!(hello_workspace_name(true, "secret".into()), "Zed");
+        assert_eq!(hello_workspace_name(false, "proj".into()), "proj");
     }
 
     #[test]

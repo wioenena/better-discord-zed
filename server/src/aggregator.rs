@@ -1,4 +1,6 @@
-use crate::config::{default_templates, Config, DisplayConfig, IdleAction, Timer};
+use crate::config::{
+    default_templates, is_valid_http_url, Config, DisplayConfig, IdleAction, Timer,
+};
 use crate::icons::{icon_key, icon_url, language_display};
 use crate::presence::Button;
 use crate::protocol::Message;
@@ -90,7 +92,10 @@ impl Aggregator {
                 if let Some(w) = self.windows.get_mut(&window_id) {
                     w.last_activity = now_ms;
                     if file_name.is_some() {
-                        if w.file_name != file_name {
+                        let key = |p: &Option<String>, n: &Option<String>| {
+                            p.clone().or_else(|| n.clone())
+                        };
+                        if key(&w.file_path, &w.file_name) != key(&file_path, &file_name) {
                             w.file_started_ms = Some(now_ms);
                         }
                         w.line_count = line_count;
@@ -132,7 +137,7 @@ impl Aggregator {
         let base = &self.config.base_icons_url;
         let zed = icon_url(base, "zed");
         let display = w.display.as_ref().unwrap_or(&self.config.display);
-        let private = is_private(display, &w.workspace_path);
+        let private = display.is_private(&w.workspace_path);
         let tpl = &display.templates;
         let show_file = display.show_file_name;
         let file = w.file_name.as_deref();
@@ -192,7 +197,7 @@ impl Aggregator {
         let mut buttons = Vec::new();
         if !private {
             if display.show_repository_button {
-                if let Some(url) = &w.repository_url {
+                if let Some(url) = w.repository_url.as_ref().filter(|u| is_valid_http_url(u)) {
                     buttons.push(Button {
                         label: "View Repository".into(),
                         url: url.clone(),
@@ -214,26 +219,6 @@ impl Aggregator {
             buttons,
         })
     }
-}
-
-/// Splits a path into lowercase, non-empty components (`/` and `\\` both separate).
-fn path_components(p: &str) -> Vec<String> {
-    p.split(['/', '\\'])
-        .filter(|c| !c.is_empty())
-        .map(str::to_lowercase)
-        .collect()
-}
-
-/// True if the window is marked private or its workspace lies inside a private path.
-fn is_private(display: &DisplayConfig, workspace_path: &str) -> bool {
-    if display.private {
-        return true;
-    }
-    let ws = path_components(workspace_path);
-    display.private_workspaces.iter().any(|entry| {
-        let e = path_components(entry);
-        !e.is_empty() && ws.starts_with(&e)
-    })
 }
 
 /// Renders one field: user template, then default template, then `fallback`.
@@ -726,6 +711,26 @@ mod tests {
         assert_eq!(a.render(7001).unwrap().start_unix_ms, Some(5000));
         a.apply(act("a", Some("y.rs"), Some("rust"), 8000), 8000);
         assert_eq!(a.render(8001).unwrap().start_unix_ms, Some(8000));
+    }
+
+    #[test]
+    fn timer_file_resets_for_same_name_other_folder() {
+        let mut a = Aggregator::new(cfg_display(|d| d.timer = Timer::File));
+        a.apply(hello("a", "p", 1000), 0);
+        a.apply(act_pos("a", "mod.rs", None, None, 5000), 5000);
+        assert_eq!(a.render(5001).unwrap().start_unix_ms, Some(5000));
+        let m = Message::Activity {
+            window_id: "a".into(),
+            file_name: s("mod.rs"),
+            language_id: s("rust"),
+            at_unix_ms: 9000,
+            file_path: s("other/mod.rs"),
+            line: None,
+            column: None,
+            line_count: None,
+        };
+        a.apply(m, 9000);
+        assert_eq!(a.render(9001).unwrap().start_unix_ms, Some(9000));
     }
 
     #[test]

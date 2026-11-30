@@ -91,7 +91,7 @@ Optional keys inside `initialization_options`:
 | `{workspace}` | Workspace name |
 | `{line_number}` | Cursor line (1-based) |
 | `{column}` | Cursor column (1-based) |
-| `{git_branch}` | Current git branch (when the workspace is a git repository) |
+| `{git_branch}` | Current git branch (nearest repository in the workspace folder or a parent folder) |
 | `{line_count}` | Number of lines in the current document |
 
 Rules:
@@ -118,25 +118,31 @@ More optional keys inside `initialization_options`:
 | `buttons` | `[]` | Custom buttons: `[{ "label": "Site", "url": "https://..." }]`. Entries need a non-empty `label` (truncated to 32 chars) and an `http://` or `https://` `url`; invalid entries are skipped |
 | `timer` | `"workspace"` | `"workspace"` = time since the window opened, `"file"` = time since you switched to the current file, `"none"` = no timer |
 | `private` | `false` | Hide all details for this window |
-| `private_workspaces` | `[]` | Paths; any workspace inside one of them is private (case- and separator-insensitive, matched per path component) |
+| `private_workspaces` | `[]` | Absolute paths (or starting with `~`, expanded to your home directory); any workspace inside one of them is private (case- and separator-insensitive, matched per path component). Relative entries are ignored and logged |
 
 - The repository button comes first, custom buttons fill the rest; Discord allows at most 2.
 - Buttons are only visible to other users, not in your own Discord client.
 - A private window shows only `In Zed` (`Idle` when idle) with the Zed icon: no file, workspace,
   branch or buttons. The timer still follows `timer`.
+- Privacy is enforced by the window itself before anything is sent, so it also holds when an
+  older version of the extension is running in another window and acts as the leader.
+- Button and repository URLs must be `http(s)` with a host, without spaces, and at most 512
+  characters; others are skipped.
 
 ### Global vs per-window settings
 
 `application_id`, `idle_timeout_secs`, `idle_action` and `base_icons_url` are global: the
 leader window's values apply. Everything else (templates, `show_file_name`, `show_workspace`,
 `show_repository_button`, `buttons`, `timer`, `private`, `private_workspaces`) is per window,
-so you can override it per project in the project's `.zed/settings.json`:
+so you can override it per project in the project's `.zed/settings.json`. Zed merges that file
+with your user settings; to be safe, repeat `application_id` in the project file too:
 
 ```jsonc
 {
   "lsp": {
     "better-discord": {
       "initialization_options": {
+        "application_id": "YOUR_APPLICATION_ID",
         "private": true,
         "timer": "file",
         "buttons": [{ "label": "Docs", "url": "https://example.com/docs" }]
