@@ -96,6 +96,7 @@ mod tests {
 
     #[test]
     fn relative_path_inside() {
+        #[cfg(windows)]
         let u = Url::parse("file:///C:/code/proj/src/main.rs").unwrap();
         #[cfg(not(windows))]
         let u = Url::parse("file:///code/proj/src/main.rs").unwrap();
@@ -105,6 +106,7 @@ mod tests {
 
     #[test]
     fn relative_path_outside() {
+        #[cfg(windows)]
         let u = Url::parse("file:///C:/code/other/main.rs").unwrap();
         #[cfg(not(windows))]
         let u = Url::parse("file:///code/other/main.rs").unwrap();
@@ -113,6 +115,7 @@ mod tests {
 
     #[test]
     fn relative_path_decodes() {
+        #[cfg(windows)]
         let u = Url::parse("file:///C:/code/proj/a%20b/%C4%9F.rs").unwrap();
         #[cfg(not(windows))]
         let u = Url::parse("file:///code/proj/a%20b/%C4%9F.rs").unwrap();
