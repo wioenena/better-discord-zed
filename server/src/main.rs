@@ -4,6 +4,7 @@ use better_discord_server::election::socket_name;
 use better_discord_server::lsp::{Backend, InitInfo};
 use better_discord_server::node::{run_node, SinkFactory};
 use better_discord_server::protocol::Message;
+use better_discord_server::relay;
 use better_discord_server::watchdog::spawn_parent_watchdog;
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,6 +43,10 @@ async fn main() {
         .with_ansi(false)
         .with_env_filter(filter)
         .init();
+
+    if std::env::args().nth(1).as_deref() == Some(relay::RELAY_ARG) {
+        std::process::exit(relay::run_relay().await);
+    }
 
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
     let (init_tx, init_rx) = tokio::sync::oneshot::channel::<InitInfo>();

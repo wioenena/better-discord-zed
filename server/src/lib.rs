@@ -9,6 +9,7 @@ pub mod node;
 pub mod presence;
 pub mod protocol;
 pub mod publisher;
+pub mod relay;
 pub mod template;
 pub mod text;
 pub mod util;

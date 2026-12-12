@@ -2,6 +2,7 @@
 
 use crate::presence::Presence;
 use crate::publisher::PresenceSink;
+use crate::relay::{relay_exe, RelayClient};
 use anyhow::{anyhow, Result};
 use discord_rich_presence::activity::{Activity, Assets, Button, Timestamps};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
@@ -21,9 +22,28 @@ fn check_handshake_reply(reply: &Value) -> Result<()> {
     Err(anyhow!("discord handshake rejected: {msg}"))
 }
 
+type Client = Box<dyn DiscordIpc + Send>;
+
+/// Opens the IPC connection and completes the handshake, closing `c` on failure.
+fn handshake(mut c: Client, app_id: &str) -> Result<Client> {
+    c.connect_ipc().map_err(|e| anyhow!("discord connect: {e}"))?;
+    let reply = c
+        .send(json!({ "v": 1, "client_id": app_id }), 0)
+        .and_then(|()| c.recv())
+        .map_err(|e| anyhow!("discord handshake: {e}"))
+        .and_then(|(_, reply)| check_handshake_reply(&reply));
+    match reply {
+        Ok(()) => Ok(c),
+        Err(e) => {
+            let _ = c.close();
+            Err(e)
+        }
+    }
+}
+
 pub struct DiscordSink {
     app_id: String,
-    client: Option<DiscordIpcClient>,
+    client: Option<Client>,
 }
 
 impl DiscordSink {
@@ -34,7 +54,7 @@ impl DiscordSink {
         }
     }
 
-    fn client(&mut self) -> Result<&mut DiscordIpcClient> {
+    fn client(&mut self) -> Result<&mut Client> {
         self.client
             .as_mut()
             .ok_or_else(|| anyhow!("not connected to Discord"))
@@ -42,24 +62,18 @@ impl DiscordSink {
 }
 
 impl PresenceSink for DiscordSink {
+    /// Connects to Discord directly, else (inside WSL) through the Windows relay.
     fn connect(&mut self) -> Result<()> {
-        let mut c = DiscordIpcClient::new(&self.app_id);
-        c.connect_ipc().map_err(|e| anyhow!("discord connect: {e}"))?;
-        let handshake = c
-            .send(json!({ "v": 1, "client_id": self.app_id }), 0)
-            .and_then(|()| c.recv());
-        match handshake {
-            Ok((_, reply)) => {
-                if let Err(e) = check_handshake_reply(&reply) {
-                    let _ = c.close();
-                    return Err(e);
-                }
+        let native = handshake(Box::new(DiscordIpcClient::new(&self.app_id)), &self.app_id);
+        let c = match (native, relay_exe()) {
+            (Ok(c), _) => c,
+            (Err(e), None) => return Err(e),
+            (Err(native_err), Some(exe)) => {
+                debug!(%native_err, relay = %exe.display(), "trying discord relay");
+                handshake(Box::new(RelayClient::new(&self.app_id, exe)), &self.app_id)
+                    .map_err(|e| anyhow!("{e} (via WSL relay; direct: {native_err})"))?
             }
-            Err(e) => {
-                let _ = c.close();
-                return Err(anyhow!("discord handshake: {e}"));
-            }
-        }
+        };
         self.client = Some(c);
         Ok(())
     }

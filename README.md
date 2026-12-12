@@ -38,6 +38,15 @@ After Discord restarts, the presence reappears on the next activity in Zed.
    **Application ID**. The name of the application is what Discord shows as "Playing ...".
 4. Add the settings below to your Zed `settings.json`.
 
+### WSL
+
+When Zed opens a WSL folder, the server runs inside WSL as a Linux process and cannot open
+Discord's Windows named pipe. The extension then also downloads the Windows build and passes its
+path in `BETTER_DISCORD_WSL_RELAY`; if no Linux Discord socket is found, the server starts that
+`.exe` (through WSL interop) as a relay to Discord. Set `BETTER_DISCORD_WSL_RELAY` yourself in
+`lsp.better-discord.binary.env` to use your own Windows build. WSL windows and native Windows
+windows elect separate leaders, so with both open the presence can switch between them.
+
 ## Releasing
 
 Bump the versions (`Cargo.toml`, `server/Cargo.toml`, `extension.toml`), then
