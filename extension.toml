@@ -1,6 +1,6 @@
 id = "better-discord"
 name = "Better Discord Presence"
-version = "0.3.0"
+version = "0.3.1"
 schema_version = 1
 authors = ["wioenena"]
 repository = "https://github.com/wioenena/better-discord-zed"
